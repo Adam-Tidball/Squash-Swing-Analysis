@@ -427,7 +427,7 @@ def test_mismatched_setups_are_never_compared():
 def analyze(clip, tmp_path, *extra):
     return cli.main(["analyze", str(clip), "--stroke", "forehand", "--view", "side",
                      "--hand", "right", "--output-dir", str(tmp_path / "out"),
-                     "--cache-dir", str(tmp_path / "cache"), *extra])
+                     "--cache-dir", str(tmp_path / "cache"), "--no-render", *extra])
 
 
 def runs(tmp_path) -> list[Path]:

@@ -245,7 +245,7 @@ def analyze(clip, tmp_path, *extra, budget="100000"):
     return cli.main(["analyze", str(clip), "--stroke", "forehand", "--view", "side",
                      "--hand", "right", "--backend", "fake", "--max-billed-frames", budget,
                      "--output-dir", str(tmp_path / "out"), "--cache-dir", str(tmp_path / "cache"),
-                     *extra])
+                     "--no-render", *extra])
 
 
 def latest(tmp_path) -> Path:

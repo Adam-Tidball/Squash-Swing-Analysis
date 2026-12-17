@@ -6,9 +6,9 @@ review. This document is the proposal. `m0/` holds the M0 tools, which are
 ready to run once there is footage and a `VLMRUN_API_KEY`. `M0_NOTE.md` is the
 note M0 will produce, with its slots still empty.
 
-**Status (2026-12-17):** M1 and M2 are built (`swing/`, see README), and M2
-awaits review ([M2_REVIEW.md](M2_REVIEW.md)). M0 tooling is built and tested
-offline. The suite is 110 tests, including an end-to-end M0 run against a
+**Status (2026-12-17):** M1 to M3 are built (`swing/`, see README). M2's review
+items are in [M2_REVIEW.md](M2_REVIEW.md). M0 tooling is built and tested
+offline. The suite is 128 tests, including an end-to-end M0 run against a
 fake gateway. M0 itself has **not** run: there is no
 footage, and this sandbox can't reach `vlm.run`. Nothing below is a measured
 result on real squash video.
@@ -81,12 +81,13 @@ squash/
 │   ├── events.py         ✓ start / backswing top / contact / end, manual overrides       FR-8
 │   ├── pipeline.py       ✓ coarse -> candidates -> merged full-rate windows -> events   FR-5
 │   ├── score.py          ✓ recall, precision, contact error against labels             AC-1..3
-│   ├── metrics.py          the v1 metric table, pure functions on arrays                FR-9
+│   ├── metrics.py        ✓ the v1 metric table and session summary, pure functions      FR-9
 │   ├── rubric.py           loads rubrics/*.yaml, returns verdict + evidence              FR-15
 │   ├── calibrate.py        labels → thresholds, agreement per check                     FR-17, AC-10
 │   ├── store.py            SQLite per-swing history, keyed by setup (view, hand, stroke)
-│   ├── report/             video overlay, swing clips, contact sheet, report.html
-│   └── upstream/         ✓ env.py, pose.py, skeleton.py (trimmed); drawing modules join in M3
+│   ├── render.py         ✓ annotated video, swing clips, contact sheet (ffmpeg + Pillow)
+│   ├── report.py         ✓ report.html and overlay_curves.svg
+│   └── upstream/         ✓ env.py, pose.py, skeleton.py (trimmed)
 ├── rubrics/squash_canada_drive_v1.yaml
 ├── m0/                     the M0 tools in this commit
 └── tests/                  synthetic keypoints with known angles/timings; no network   AC-8
@@ -96,8 +97,8 @@ squash/
 |---|---|
 | `running/src/video.py` | Not copied: `swing.ingest` needs frame-exact seeking, real-time subsampling and per-frame real times, which its converter doesn't do (DECISIONS). |
 | `running/src/pose.py` | Reuse request, unwrap, cache and dedupe behind `PoseBackend`. Add one request per window and an explicit `video_max_frames`. |
-| `skeleton.py`, `comet.py`, `text.py`, `env.py` | Reuse as is. Trails move from ankles to the hitting wrist. |
-| `render.py`, `panel.py` | Adapt. The panel shows wrist speed and the swing's metrics, not cadence. |
+| `env.py` | Reused as is. |
+| `skeleton.py`, `comet.py`, `text.py`, `render.py`, `panel.py` | Not copied in M3: they draw with OpenCV, and `swing/render.py` draws with Pillow through ffmpeg so the package needs no OpenCV (DECISIONS). The idea carries over: skeleton, hitting-wrist trail, a metrics panel. |
 | `gait.py` | Replace with swing logic. Keep its smoothing helpers and its rule that x and y go to the same pixel units first. |
 | `dance_sync/src/similarity.py` | Review in M5 for curve alignment (FR-9 consistency, FR-13). |
 | `deadlift/src/classify.py` | Pattern for `typesafe.py`: constrained labels, probabilities, cache keyed on the image and the question text (`m0/keyframe_probe.py` already caches this way). |

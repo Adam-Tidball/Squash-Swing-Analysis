@@ -5,10 +5,11 @@
         --backend vlmrun --max-billed-frames 20000
 
 ``analyze`` runs ingest, input checks, the coarse pose pass, swing candidates
-and non-swing rules, the full-rate windows and swing events (M1-M2), and
-writes a run folder with ``swings.json``. ``score`` checks runs against hand
-labels (AC-1 to AC-3). Metrics and the report (M3), the rubric (M4) and
-baselines, ``compare`` and ``history`` (M5) build on it.
+and non-swing rules, the full-rate windows and swing events (M1-M2), the
+per-swing metrics, annotated video, swing clips, contact sheet and
+``report.html`` (M3), and writes a run folder. ``score`` checks runs against
+hand labels (AC-1 to AC-3). The rubric (M4) and baselines, ``compare`` and
+``history`` (M5) build on it.
 
 Exit codes: 0 done; 1 refused (bad input, no poses or no swings); 2 usage error or not
 built yet; 3 stopped by the frame budget; 4 failed (setup, gateway or model
@@ -23,7 +24,7 @@ import sys
 from dataclasses import asdict
 from pathlib import Path
 
-from . import backends, checks, pipeline
+from . import backends, checks, pipeline, render, report
 from . import config as cfg
 from .events import load_overrides
 from .ingest import Capture, IngestError, coarse_renditions, open_source
@@ -67,6 +68,7 @@ def _request(args, backend_kwargs: dict) -> dict:
         "min_score": args.min_score,
         "contacts": None if args.contacts is None else str(args.contacts),
         "coarse_only": args.coarse_only,
+        "render": not args.no_render,
     }
 
 
@@ -187,7 +189,7 @@ def cmd_analyze(args) -> int:
           f"{counts['uncertain']} uncertain, {counts['rejected']} rejected); "
           f"threshold {info['threshold']:.2f} torso lengths/s")
 
-    windows, events = [], {}
+    windows, events, tracks = [], {}, {}
     status, code = "swings_done", DONE
     extra: dict = {}
     if not args.coarse_only:
@@ -195,22 +197,22 @@ def cmd_analyze(args) -> int:
             windows = pipeline.plan_windows(source, candidates, cache_dir=cache_dir)
             print(f"fine pass: {len(windows)} window(s), "
                   f"{sum(w.rendition.n_frames for w in windows)} frames at full rate")
-            events = pipeline.label_windows(runner, windows, candidates, coarse,
-                                            hand=args.hand, min_score=args.min_score)
+            events, tracks = pipeline.label_windows(runner, windows, candidates, coarse,
+                                                    hand=args.hand, min_score=args.min_score)
         except backends.BudgetExceeded as exc:
             print(f"stopped before the fine pass: {exc}", file=sys.stderr)
             status, code, extra = "budget_exceeded", BUDGET, _partial(exc, budget, runner)
-            windows, events = [], {}            # planned, never posed
+            windows, events, tracks = [], {}, {}    # planned, never posed
         except Exception as exc:        # noqa: BLE001 (gateway, model: recorded)
             print(f"failed in the fine pass: {type(exc).__name__}: {exc}", file=sys.stderr)
             status, code, extra = "failed", FAILED, _partial(exc, budget, runner)
-            windows, events = [], {}
+            windows, events, tracks = [], {}, {}
     else:
         status = "candidates_only"
 
     manual = load_overrides(args.contacts) if args.contacts else []
-    doc = pipeline.finish(candidates, info, events, coarse=coarse, windows=windows,
-                          overrides=manual)
+    doc, curves = pipeline.finish(candidates, info, events, coarse=coarse, windows=windows,
+                                  overrides=manual, tracks=tracks, hand=args.hand)
     (run_dir / "swings.json").write_text(json.dumps(doc, indent=2))
     _print_swings(doc)
     if doc["unused_overrides"]:
@@ -221,8 +223,49 @@ def cmd_analyze(args) -> int:
            extra={**extra, "swings": doc["counts"], "fine_billed_frames": fine_billed,
                   "total_billed_frames": budget.billed})
     print(f"billed {budget.billed} frames in total ({fine_billed} in the fine pass)")
+
+    # ── M3: videos, contact sheet, report ─────────────────────────────────────
+    files: dict = {"clips": {}}
+    if not args.no_render:
+        try:
+            files = _render(run_dir, source, renditions, coarse, doc, windows, tracks,
+                            hand=args.hand, fps=coarse_fps)
+        except Exception as exc:        # noqa: BLE001 (rendering must not lose the run)
+            print(f"rendering failed, report has no videos: {type(exc).__name__}: {exc}",
+                  file=sys.stderr)
+    run_record = json.loads((run_dir / "run.json").read_text())
+    report_path = report.write(run_dir, run=run_record, doc=doc,
+                               curves={i + 1: c for i, c in curves.items()}, files=files)
+    print(f"report: {report_path}")
     print(f"wrote {run_dir}")
     return code
+
+
+def _render(run_dir: Path, source, renditions, coarse, doc: dict, windows, tracks: dict, *,
+            hand: str, fps: float) -> dict:
+    """Annotated video, per-swing clips and contact sheet; returns their relative paths."""
+    files: dict = {"clips": {}}
+    video = run_dir / f"{source.path.stem}_annotated.mp4"
+    print("rendering the annotated video …")
+    if render.annotated_video(renditions, coarse, doc["swings"], video, hand=hand, fps=fps):
+        files["annotated"] = video.name
+    window_of = {i: w for w in windows for i in w.members}
+    sheet_items = []
+    for s in doc["swings"]:
+        i = s["id"] - 1
+        if not s.get("events") or s["candidate"]["status"] == "rejected" or i not in tracks:
+            continue
+        clip = run_dir / "swings" / f"{s['id']:02d}.mp4"
+        if render.swing_clip(window_of[i].rendition, tracks[i], s["events"], clip,
+                             swing_id=s["id"], hand=hand, metrics=s.get("metrics")):
+            files["clips"][s["id"]] = f"swings/{clip.name}"
+        sheet_items.append({"id": s["id"], "rendition": window_of[i].rendition,
+                            "track": tracks[i], "contact": s["events"]["contact"]})
+    print(f"rendered {len(files['clips'])} swing clip(s)")
+    sheet = run_dir / "contact_sheet.png"
+    if render.contact_sheet(sheet_items, sheet, hand=hand):
+        files["contact_sheet"] = sheet.name
+    return files
 
 
 def _print_swings(doc: dict) -> None:
@@ -309,6 +352,8 @@ def parser() -> argparse.ArgumentParser:
                    help="JSON of manual contact times that replace detected ones (FR-8)")
     a.add_argument("--coarse-only", action="store_true",
                    help="stop after finding candidates (no full-rate windows)")
+    a.add_argument("--no-render", action="store_true",
+                   help="skip the videos and contact sheet (report.html is still written)")
     a.add_argument("--output-dir", type=Path,
                    help=f"where run folders go (default {cfg.OUTPUT_DIR})")
     a.add_argument("--cache-dir", type=Path,

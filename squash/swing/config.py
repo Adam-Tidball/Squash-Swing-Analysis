@@ -158,6 +158,44 @@ OVERRIDE_TOLERANCE_S = 0.3
 # Overlapping windows are merged into one request while the union stays
 # within CHUNK_FRAMES, so no frame is billed twice.
 
+# ── Metrics (FR-9) ───────────────────────────────────────────────────────────
+# A metric is reported only when every keypoint it uses scores at least this
+# (with scores), or is seen (without). Below it, the value is shown as low
+# confidence and left out of medians and trends (RFP). 0.5 matches the
+# keypoint gate that suited MediaPipe; to recheck on ViTPose in M0.
+METRIC_MIN_CONFIDENCE = 0.5
+# A joint unseen at contact may be taken from the nearest seen frame within
+# this; beyond it the metric is missing. Half of MAX_FILL_S.
+METRIC_NEAREST_S = 0.05
+# Kinetic chain: peak speeds of hips, shoulders, elbow and wrist are looked
+# for from swing start to this long after contact.
+CHAIN_AFTER_CONTACT_S = 0.05
+# A segment counts in the chain only if its peak speed is at least this many
+# times its median speed over the whole window (which includes stillness
+# before and after the swing): a body part that barely moves has a "peak"
+# made of keypoint jitter, and ranking it would report noise as order.
+# Starting point: a still synthetic hip peaked at ~2x its median from jitter.
+CHAIN_MIN_PEAK_RATIO = 3.0
+# Wrist path aligned on contact, for consistency and the curves chart.
+ALIGN_BEFORE_S = 0.4
+ALIGN_AFTER_S = 0.3
+ALIGN_STEP_S = 1 / 120
+# Swings named in the report as most different from the session: at most
+# this many (the RFP's three), at most a quarter of the swings measured, and
+# only swings whose mean robust z-score (median absolute deviation units)
+# reaches MOST_DIFFERENT_MIN_SCORE. With four swings, naming three as "most
+# different" says nothing; a swing within one MAD of the session is ordinary.
+MOST_DIFFERENT = 3
+MOST_DIFFERENT_MIN_SCORE = 1.0
+
+# ── Rendering and report (M3) ────────────────────────────────────────────────
+# Per-swing clips play at this rate; a 240 fps window plays 8x slowed.
+CLIP_PLAYBACK_FPS = 30
+# Wrist trail on video, in real seconds.
+TRAIL_S = 0.25
+# Contact sheet thumbnail height, px.
+THUMB_HEIGHT = 320
+
 # ── Scoring (AC-1 to AC-3) ───────────────────────────────────────────────────
 # A detection matches a labelled swing when contacts are this close; well
 # under MIN_SWING_GAP_S, so one detection cannot match two swings.

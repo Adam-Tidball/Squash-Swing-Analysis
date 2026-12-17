@@ -6,6 +6,15 @@ first. Anything that changes cost or scope is an open question in
 
 | Date | Decision | Reason |
 |---|---|---|
+| 2026-12-17 | M3 built before the M0 and M2 reviews | Adam asked for M3. Metrics and the report are measurement only; no technique verdicts until M4's calibrated rubric. |
+| 2026-12-17 | Videos and the contact sheet are drawn with Pillow through ffmpeg pipes, not upstream's OpenCV drawing code; Pillow joins the core dependencies | One OpenCV build per environment (2026-11-05) and a core package without OpenCV. Upstream's look (skeleton, wrist trail, metrics panel) is kept. |
+| 2026-12-17 | Video frames are matched to poses by real time, never by position | A pose response can skip frames; positional matching would shift every later skeleton. |
+| 2026-12-17 | Front leg = the more bent knee at contact, flagged as inferred | The RFP doesn't say which leg is in front, and stance varies. A lunge's front knee is the bent one; a fixed convention would be wrong for half of open-stance shots. |
+| 2026-12-17 | Kinetic chain ranks a segment only if its peak speed is above zero and at least 3x its median speed over the window; the order is judged only on ranked segments | A still segment's "peak" is jitter (a still synthetic hip peaked at ~2x its median). Ranking it reported noise as order. |
+| 2026-12-17 | Metric confidence = the minimum score of the keypoints used (1/0 seen/unseen without scores); below 0.5 the value is shown with * and left out of session figures | The RFP's rule for low-confidence values. 0.5 matches the keypoint gate used on MediaPipe; to recheck on ViTPose. |
+| 2026-12-17 | "Most different" names at most min(3, swings/4) swings, and only those with a mean robust z-score of at least 1 | With four swings, naming three as most different said nothing. |
+| 2026-12-17 | Charts are inline SVG in report.html, plus overlay_curves.svg (the RFP lists a PNG) | One self-contained page with no plotting dependency; SVG stays sharp and themable. |
+| 2026-12-17 | Rendering failures are reported and the run still completes with its report | A video encode problem must not lose measured swings or billed poses. |
 | 2026-11-06 | M2 started before the M0 review, and M2 stops for review as the RFP asks (M2_REVIEW.md) | Adam asked for M2. Every detection and event threshold is a config starting point with its reason, to be calibrated by AC-1 to AC-3 on labelled clips. |
 | 2026-11-06 | Contact = vertex of a parabola fitted to wrist speed within ±40 ms of the fastest frame; the fastest frame is recorded too | Argmax alone missed by a median 8.3 ms on synthetic swings, failing AC-3 on clean data. ±40 ms gave 1.6 ms, and is narrower than ±60 ms in case real peaks are asymmetric. |
 | 2026-11-06 | Speed smoothing spans a fixed 12.5 ms of real time (3 frames at 240 fps); sparser tracks are not smoothed | The 3-sample filter at the 15 fps coarse rate averaged 0.2 s and flattened a drive's peak to about a third. |
