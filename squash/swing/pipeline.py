@@ -1,0 +1,124 @@
+"""The two-pass pipeline: coarse detection, fine windows, events (FR-4, FR-5, FR-8).
+
+    coarse track -> player lock -> candidates (+ non-swing rules)
+                 -> full-rate windows around accepted/uncertain candidates
+                 -> player lock per window (seeded from the coarse box)
+                 -> events per swing -> manual overrides -> swings.json
+
+Nothing here calls a model directly; poses come through ``CachedPose``, so
+the whole pipeline runs offline on cached or fake poses.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from . import config as cfg
+from .backends.base import CachedPose, PoseTrack, join
+from .detect import ACCEPTED, REJECTED, UNCERTAIN, Candidate, find_candidates
+from .events import SwingEvents, apply_overrides, label_events
+from .ingest import Rendition, Source, make_rendition
+from .signal import SignalError
+from .track import PlayerTrack, player_track
+
+SWINGS_CONTRACT = "swings-v1"
+
+
+@dataclass
+class Window:
+    rendition: Rendition
+    members: list[int]          # indices into the candidate list
+
+
+def detect(track: PoseTrack, *, hand: str, min_score: float | None
+           ) -> tuple[PlayerTrack, list[Candidate], dict]:
+    """Coarse pass to candidates. Returns ``(player track, candidates, info)``."""
+    coarse = player_track(track)
+    candidates, info = find_candidates(coarse, hand=hand, min_score=min_score)
+    return coarse, candidates, info
+
+
+def plan_windows(source: Source, candidates: list[Candidate], *,
+                 before: float = cfg.WINDOW_BEFORE_S, after: float = cfg.WINDOW_AFTER_S,
+                 max_frames: int = cfg.CHUNK_FRAMES, cache_dir=cfg.CACHE_DIR) -> list[Window]:
+    """Full-rate windows for every candidate that is not rejected (FR-5).
+
+    Overlapping spans merge into one request while the union holds at most
+    ``max_frames`` frames, so overlapping swings are not billed twice.
+    """
+    spans: list[tuple[float, float, list[int]]] = []
+    for i, cand in sorted(enumerate(candidates), key=lambda ic: ic[1].time):
+        if cand.status == REJECTED:
+            continue
+        lo = max(0.0, cand.time - before)
+        hi = min(source.real_seconds, cand.time + after)
+        if spans and lo <= spans[-1][1] and (hi - spans[-1][0]) * source.real_fps <= max_frames:
+            plo, phi, members = spans[-1]
+            spans[-1] = (plo, max(phi, hi), members + [i])
+        else:
+            spans.append((lo, hi, [i]))
+    return [Window(make_rendition(source, start=lo, duration=hi - lo, fps=None,
+                                  cache_dir=cache_dir), members)
+            for lo, hi, members in spans]
+
+
+def label_windows(runner: CachedPose, windows: list[Window], candidates: list[Candidate],
+                  coarse: PlayerTrack, *, hand: str, min_score: float | None
+                  ) -> dict[int, SwingEvents | str]:
+    """Pose each window (through the cache and budget) and label its swings.
+
+    Returns events per candidate index, or the reason none could be labelled.
+    """
+    runner.plan([w.rendition for w in windows])        # refuses up front if over budget
+    out: dict[int, SwingEvents | str] = {}
+    for w in windows:
+        chunk = runner.run_one(w.rendition)
+        runner.done.append(chunk)
+        posed = join([chunk])
+        for i in w.members:
+            cand = candidates[i]
+            pt = player_track(posed, seed_box=coarse.box_at(cand.time))
+            try:
+                out[i] = label_events(pt, hand=hand, near=cand.time, min_score=min_score)
+            except SignalError as exc:
+                out[i] = f"no events: {exc}"
+    return out
+
+
+def swings_document(candidates: list[Candidate], info: dict, events: dict, *,
+                    coarse: PlayerTrack, unused_overrides: list[float],
+                    windows: list[Window]) -> dict:
+    """Deterministic for the same poses: no timestamps or run ids (AC-5)."""
+    swings = []
+    for i, cand in enumerate(candidates):
+        ev = events.get(i)
+        entry = {"id": i + 1, "candidate": cand.as_dict()}
+        if isinstance(ev, SwingEvents):
+            entry["events"] = ev.as_dict()
+        elif ev is not None:
+            entry["events"] = None
+            entry["candidate"]["reasons"].append(ev)
+        swings.append(entry)
+    counts = {s: sum(c.status == s for c in candidates) for s in (ACCEPTED, UNCERTAIN, REJECTED)}
+    return {
+        "contract": SWINGS_CONTRACT,
+        "detection": info,
+        "counts": counts,
+        "player_lock": {"relocks": [round(t, 4) for t in coarse.relocks],
+                        "frames_with_more_than_one_person": coarse.crowded},
+        "windows": [{"start": round(w.rendition.start, 5),
+                     "frames": w.rendition.n_frames, "swings": [m + 1 for m in w.members]}
+                    for w in windows],
+        "unused_overrides": unused_overrides,
+        "swings": swings,
+    }
+
+
+def finish(candidates: list[Candidate], info: dict, events: dict, *, coarse: PlayerTrack,
+           windows: list[Window], overrides: list[float]) -> dict:
+    """Apply manual contacts and build ``swings.json``."""
+    labelled = [events.get(i) if isinstance(events.get(i), SwingEvents) else None
+                for i in range(len(candidates))]
+    unused = apply_overrides(labelled, overrides) if overrides else []
+    return swings_document(candidates, info, events, coarse=coarse,
+                           unused_overrides=unused, windows=windows)

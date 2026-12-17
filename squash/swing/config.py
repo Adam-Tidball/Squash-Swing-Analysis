@@ -82,6 +82,91 @@ MULTI_PERSON_WARN_SHARE = 0.05
 NOBODY_WARN_SHARE = 0.10
 
 
+# ── Player lock (FR-6) ───────────────────────────────────────────────────────
+# Starting points, to check on real footage in the M2 review. The lock keeps
+# the person whose box best overlaps the player's previous box. Below this
+# IoU it is treated as someone else (or a bad frame), and the player counts
+# as unseen for that frame rather than swapping bodies.
+LOCK_MIN_IOU = 0.2
+# Unseen for longer than this, the lock is re-acquired on the largest person
+# and the re-lock is recorded. Half a second is under the shortest gap
+# between two drives in a solo drill.
+LOCK_LOST_S = 0.5
+
+# ── Signal (FR-7) ────────────────────────────────────────────────────────────
+# Keypoints scored below this count as unseen. None until M0 shows whether
+# the gateway returns scores at all (G1); 0.5 suited MediaPipe's visibility
+# on the YouTube check. Override per run with --min-score.
+MIN_KEYPOINT_SCORE = None
+# Gaps up to this long are interpolated; longer ones stay unseen and are
+# flagged. 0.1 s is a third of a drive's fast phase (~0.3 s), so a filled
+# gap can never hide the whole hit.
+MAX_FILL_S = 0.1
+# Smoothing span for speeds, in real seconds: upstream gait.py's 3-frame
+# median + mean, at 240 fps. A sparser track (the coarse pass) is not
+# smoothed: at 15 fps three samples span 0.2 s and flattened a drive's peak
+# to about a third on the synthetic swing.
+SMOOTH_S = 3 / 240
+
+# ── Candidate swings, coarse pass (FR-4) ─────────────────────────────────────
+# Starting points for AC-1/AC-2 to calibrate on labelled clips. A candidate
+# is a hitting-wrist speed peak at least CANDIDATE_REL_PEAK of the session's
+# reference peak (the 90th percentile of all speed peaks: in a drill clip
+# most large peaks are drives) and at least CANDIDATE_MIN_SPEED, the floor
+# for clips with few swings.
+CANDIDATE_REL_PEAK = 0.5
+CANDIDATE_MIN_SPEED = 3.0      # torso lengths/s; walking arm swing is ~1-2
+# Two peaks closer than this are one swing (the backswing peak is the
+# slower one). Drives in a solo drill come 1.5-3 s apart.
+MIN_SWING_GAP_S = 0.8
+# Around each peak, the span the non-swing rules look at.
+FEATURE_SPAN_S = 0.3
+
+# ── Non-swing rules (FR-10) ──────────────────────────────────────────────────
+# Each rejection is recorded with its rule; none is a technique judgement.
+# Walking: the hips move almost as fast as the wrist.
+WALK_HIP_RATIO = 0.6
+# Ball pickup: around the peak, the wrist comes within this many torso lengths
+# of ankle height. Drives meet the ball around knee height (Squash Canada).
+PICKUP_FLOOR_MARGIN = 0.25
+# Too small a movement to be a swing: wrist path length over the feature span.
+MIN_WRIST_TRAVEL = 1.0         # torso lengths
+# Flag (not reject) a candidate whose wrist is seen in less than this share
+# of the feature span: the peak may be a tracking jump.
+MIN_SEEN_SHARE = 0.6
+# Shadow swings cannot be told apart from real ones without ball or audio;
+# they pass as swings. Audio onset is PROPOSAL's recommendation for this.
+
+# ── Events, fine pass (FR-8) ─────────────────────────────────────────────────
+# Contact is searched this far either side of the coarse peak: more than
+# two coarse frames at 15-30 fps.
+CONTACT_SEARCH_S = 0.15
+# Swing start / end: where hitting-wrist speed falls below this share of the
+# swing's peak, before and after contact. Starting points for the review.
+START_REL_SPEED = 0.2
+END_REL_SPEED = 0.2
+# Contact is the vertex of a parabola fitted to wrist speed within this span
+# either side of the fastest frame. On the synthetic swing, the plain argmax
+# missed by a median 8.3 ms (AC-3's limit is 8): the peak is flat over
+# several frames and jitter moves it. A ±40 ms fit gave 1.6 ms. A wider fit
+# did better on the synthetic (symmetric) peak, but a real drive's peak is
+# probably asymmetric, so the narrower span is the safer start. Both the
+# fitted and the argmax contact are recorded for AC-3 to decide. 0 = no fit.
+PEAK_FIT_S = 0.04
+# A manual contact (override file) replaces the detected one within this.
+OVERRIDE_TOLERANCE_S = 0.3
+# Overlapping windows are merged into one request while the union stays
+# within CHUNK_FRAMES, so no frame is billed twice.
+
+# ── Scoring (AC-1 to AC-3) ───────────────────────────────────────────────────
+# A detection matches a labelled swing when contacts are this close; well
+# under MIN_SWING_GAP_S, so one detection cannot match two swings.
+MATCH_TOLERANCE_S = 0.3
+AC1_MIN_RECALL = 0.90          # RFP targets
+AC2_MIN_PRECISION = 0.90
+AC3_MAX_MEDIAN_ERROR_MS = 8.0
+
+
 def snapshot(**overrides) -> dict:
     """Every setting above as plain JSON values, with a run's overrides applied."""
     out = {}

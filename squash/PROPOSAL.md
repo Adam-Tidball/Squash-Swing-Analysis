@@ -6,9 +6,10 @@ review. This document is the proposal. `m0/` holds the M0 tools, which are
 ready to run once there is footage and a `VLMRUN_API_KEY`. `M0_NOTE.md` is the
 note M0 will produce, with its slots still empty.
 
-**Status (2026-11-05):** M1 foundations are built (`swing/`, see README) and
-were revised after a code review. M0 tooling is built and tested offline. The
-suite is 85 tests, including an end-to-end M0 run against a fake gateway. M0 itself has **not** run: there is no
+**Status (2026-12-17):** M1 and M2 are built (`swing/`, see README), and M2
+awaits review ([M2_REVIEW.md](M2_REVIEW.md)). M0 tooling is built and tested
+offline. The suite is 110 tests, including an end-to-end M0 run against a
+fake gateway. M0 itself has **not** run: there is no
 footage, and this sandbox can't reach `vlm.run`. Nothing below is a measured
 result on real squash video.
 
@@ -74,10 +75,12 @@ squash/
 │   │   ├── fake.py       ✓ synthetic poses for tests
 │   │   ├── vision.py       VisionBackend protocol (fixed-choice questions)              FR-16
 │   │   └── typesafe.py     System One reads, deadlift pattern
-│   ├── track.py            one-player lock (box continuity + court position)            FR-6
-│   ├── signal.py           gap fill, smoothing, confidence (from G1's outcome)          FR-7
-│   ├── detect.py           coarse candidates, non-swing rejection                       FR-4, FR-10
-│   ├── events.py           start / contact / end, manual override file                  FR-8
+│   ├── track.py          ✓ one-player lock by box continuity, re-locks recorded         FR-6
+│   ├── signal.py         ✓ gating, gap fill, real-time speed, contact rule              FR-7
+│   ├── detect.py         ✓ coarse candidates, non-swing rejection                       FR-4, FR-10
+│   ├── events.py         ✓ start / backswing top / contact / end, manual overrides       FR-8
+│   ├── pipeline.py       ✓ coarse -> candidates -> merged full-rate windows -> events   FR-5
+│   ├── score.py          ✓ recall, precision, contact error against labels             AC-1..3
 │   ├── metrics.py          the v1 metric table, pure functions on arrays                FR-9
 │   ├── rubric.py           loads rubrics/*.yaml, returns verdict + evidence              FR-15
 │   ├── calibrate.py        labels → thresholds, agreement per check                     FR-17, AC-10

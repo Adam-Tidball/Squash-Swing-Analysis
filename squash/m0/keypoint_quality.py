@@ -33,26 +33,20 @@ from pathlib import Path
 
 import numpy as np
 
-from swing import config as swing_cfg
-from swing.geometry import area, iou
+from swing.signal import SignalError as QualityError
+from swing.signal import contact, gate, longest_gap, torso_length, wrist_speed  # noqa: F401
+from swing.track import SCORE_FIELDS, keypoint_arrays  # noqa: F401
+from swing.track import lock_player as _lock
 from swing.upstream.skeleton import INDEX as J
 from swing.upstream.skeleton import KPT_NAMES
 
 BODY = [n for n in KPT_NAMES if not n.endswith(("eye", "ear")) and n != "nose"]
-
-# Field names a per-keypoint score might come back under. The first one found
-# on any person record is used and reported.
-SCORE_FIELDS = ("kpts_scores", "kpts_score", "kpts_conf", "keypoint_scores", "scores")
 
 # Two wrists exchanged between frames: the crossed pairing has to beat the
 # straight one by this factor, and the wrists must be this far apart (torso
 # lengths), so two hands together on the grip do not count as a swap.
 SWAP_GAIN = 0.5
 SWAP_MIN_SEPARATION = 0.25
-
-
-class QualityError(ValueError):
-    """The input cannot support this measurement; the message says why."""
 
 
 # ── reading the response ─────────────────────────────────────────────────────
@@ -103,120 +97,14 @@ def frame_times(frames: list[dict], fps: float | None) -> np.ndarray:
 
 
 def lock_player(frames: list[dict]) -> tuple[list[dict | None], int]:
-    """One person per frame, by box continuity, falling back to the largest box.
-
-    Returns the chosen record per frame and how many frames had more than one
-    distinct person (IoU below ``swing.config.PERSON_IOU`` with each other),
-    which is FR-2's "multiple people" warning.
-    """
-    chosen: list[dict | None] = []
-    crowded = 0
-    previous = None
-    for frame in frames:
-        persons = [p for p in frame["persons"] if p.get("bbox_xywh")]
-        if not persons:
-            chosen.append(None)
-            continue
-        distinct: list[dict] = []
-        for p in persons:
-            if all(iou(p["bbox_xywh"], d["bbox_xywh"]) < swing_cfg.PERSON_IOU for d in distinct):
-                distinct.append(p)
-        crowded += len(distinct) > 1
-        best = max(persons, key=lambda p: (
-            iou(p["bbox_xywh"], previous) if previous is not None else 0.0,
-            area(p["bbox_xywh"])))
-        chosen.append(best)
-        previous = best["bbox_xywh"]
+    """``swing.track``'s player lock, as ``(chosen per frame, frames with 2+ people)``."""
+    times = np.array([f["time"] if f.get("time") is not None else f["index"]
+                      for f in frames], dtype=float)
+    chosen, _, crowded = _lock([f["persons"] for f in frames], times)
     return chosen, crowded
 
 
-def keypoint_arrays(persons: list[dict | None], *, width: int, height: int
-                    ) -> tuple[np.ndarray, np.ndarray | None, str | None]:
-    """``(xy[N,17,2] in pixels with NaN for unseen, scores[N,17] or None, field)``."""
-    n = len(persons)
-    xy = np.full((n, 17, 2), np.nan)
-    field = next((f for p in persons if p for f in SCORE_FIELDS if f in p), None)
-    scores = np.full((n, 17), np.nan) if field else None
-    for i, p in enumerate(persons):
-        if not p:
-            continue
-        for j, pt in enumerate((p.get("kpts_xy") or [])[:17]):
-            if tuple(pt) != (0, 0):
-                xy[i, j] = (pt[0] * width, pt[1] * height)
-        if field and p.get(field) is not None:
-            vals = np.asarray(p[field], dtype=float).reshape(-1)[:17]
-            scores[i, :len(vals)] = vals
-    return xy, scores, field
-
-
 # ── measurements (pure, tested on synthetic keypoints) ───────────────────────
-def torso_length(xy: np.ndarray) -> float:
-    shoulders = (xy[:, J["left_shoulder"]] + xy[:, J["right_shoulder"]]) / 2
-    hips = (xy[:, J["left_hip"]] + xy[:, J["right_hip"]]) / 2
-    d = np.linalg.norm(shoulders - hips, axis=1)
-    d = d[np.isfinite(d)]
-    if not d.size:
-        raise QualityError("no frame has both shoulders and both hips; cannot set a unit")
-    return float(np.median(d))
-
-
-def _fill(x: np.ndarray, t: np.ndarray) -> np.ndarray:
-    """Fill NaN gaps by linear interpolation in time."""
-    ok = np.isfinite(x)
-    if ok.all() or not ok.any():
-        return x
-    out = x.copy()
-    out[~ok] = np.interp(t[~ok], t[ok], x[ok])
-    return out
-
-
-def _smooth3(x: np.ndarray) -> np.ndarray:
-    """Median-3 then mean-3, edge-padded: the upstream gait.py defaults."""
-    if len(x) < 3:
-        return x
-    p = np.pad(x, 1, mode="edge")
-    med = np.array([np.median(p[i:i + 3]) for i in range(len(x))])
-    p = np.pad(med, 1, mode="edge")
-    return np.convolve(p, np.ones(3) / 3, mode="valid")
-
-
-def wrist_speed(xy: np.ndarray, t: np.ndarray, hand: str, unit: float) -> np.ndarray:
-    """Hitting-wrist speed in torso lengths per real second, gaps filled, lightly smoothed.
-
-    The track is resampled onto an even grid at the typical frame interval
-    before smoothing, so the 3-sample filters span three real frame intervals
-    even where frames are missing; smoothing across a gap in sample space
-    would invent a jump between two adjacent frames.
-    """
-    w = xy[:, J[f"{hand}_wrist"]] / unit
-    x, y = _fill(w[:, 0], t), _fill(w[:, 1], t)
-    if t.size < 3:
-        return np.zeros(t.size)
-    step = float(np.median(np.diff(t)))
-    grid = np.arange(t[0], t[-1] + step / 2, step)
-    gx, gy = _smooth3(np.interp(grid, t, x)), _smooth3(np.interp(grid, t, y))
-    speed = np.hypot(np.gradient(gx, step), np.gradient(gy, step))
-    return np.interp(t, grid, speed)
-
-
-def longest_gap(seen: np.ndarray, t: np.ndarray) -> float:
-    """Longest stretch of real time without the joint, in seconds.
-
-    Measured between consecutive frames where it *was* seen, less one typical
-    frame interval, so frames missing from the response count as well as
-    frames returned without the joint.
-    """
-    if t.size < 2:
-        return 0.0
-    typical = float(np.median(np.diff(t)))
-    ts = t[seen]
-    if not ts.size:
-        return float(t[-1] - t[0] + typical)
-    edges = [ts[0] - t[0], t[-1] - ts[-1]]
-    inner = list(np.diff(ts) - typical) if ts.size > 1 else []
-    return float(max(0.0, *edges, *inner))
-
-
 def jitter(xy: np.ndarray, unit: float) -> np.ndarray:
     """Per joint: median |second difference| in torso lengths per frame^2 (sample-based)."""
     acc = np.linalg.norm(np.diff(xy, n=2, axis=0), axis=2) / unit
@@ -244,40 +132,6 @@ def wrist_swaps(xy: np.ndarray, unit: float) -> list[int]:
         if crossed < SWAP_GAIN * straight:
             hits.append(k)
     return hits
-
-
-def gate(xy: np.ndarray, scores: np.ndarray | None, min_score: float | None) -> np.ndarray:
-    """Drop keypoints whose score is under *min_score* (a copy; NaN = not seen).
-
-    Without this, a joint the model has lost still has coordinates, usually
-    snapped onto another body part, and its jumps read as the fastest motion
-    in the clip.
-    """
-    if scores is None or min_score is None:
-        return xy
-    out = xy.copy()
-    out[scores < min_score] = np.nan
-    return out
-
-
-def contact(xy: np.ndarray, scores: np.ndarray | None, t: np.ndarray, *, hand: str,
-            min_score: float | None = None) -> tuple[int, np.ndarray, float]:
-    """The contact proxy: peak hitting-wrist speed, only where the wrist was seen.
-
-    Returns ``(row of the peak, speed per row with NaN where unseen, unit)``.
-    The single definition used by the quality report and the key-frame probe.
-    """
-    unit = torso_length(xy)
-    gated = gate(xy, scores, min_score)
-    seen = np.isfinite(gated[:, J[f"{hand}_wrist"], 0])
-    if seen.sum() < 2:
-        raise QualityError(
-            f"the {hand} wrist is seen in {int(seen.sum())} frame(s)"
-            + (f" at --min-score {min_score}" if min_score is not None else "")
-            + "; check --hand, or lower --min-score")
-    speed = wrist_speed(gated, t, hand, unit)
-    speed[~seen] = np.nan
-    return int(np.nanargmax(speed)), speed, unit
 
 
 def analyze(xy: np.ndarray, scores: np.ndarray | None, *, hand: str,

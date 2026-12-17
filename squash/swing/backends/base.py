@@ -170,7 +170,9 @@ class CachedPose:
         self.done = []
         for r in renditions:
             self.done.append(self.run_one(r))
-        return join(self.done)
+        # A copy: later calls append to self.done, and the track must keep
+        # only its own chunks.
+        return join(list(self.done))
 
 
 def join(chunks: list[PoseChunk]) -> PoseTrack:

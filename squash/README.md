@@ -5,9 +5,12 @@ technique report. This project lives in a fork of
 [jeremyipark/vision-demos](https://github.com/jeremyipark/vision-demos)
 (Apache-2.0) and builds on its [`running`](../running) demo.
 
-**Stage: M1 (foundations).** `swing analyze` ingests a clip with real-time
-timing, runs the input checks and the coarse pose pass through a cached,
-budgeted backend, and writes a run folder. Swing detection is M2. M1 was
+**Stage: M2 (swing detection), awaiting review.** `swing analyze` ingests a
+clip with real-time timing, runs the input checks and a coarse pose pass,
+finds candidate swings and rejects non-swings, poses full-rate windows
+around them, and labels each swing's start, backswing top, contact and end.
+`swing score` checks the result against hand labels (AC-1 to AC-3). The RFP
+asks for a review here: see [M2_REVIEW.md](M2_REVIEW.md). M1 and M2 were
 started before the M0 review, at Adam's request; M0 itself still needs real
 240 fps footage and a key. See [PROPOSAL.md](PROPOSAL.md) for the plan and
 [DECISIONS.md](DECISIONS.md) for the choices made along the way.
@@ -28,7 +31,7 @@ Footage, poses and run outputs stay under `running/data/` and
 `squash/data/`, which are both gitignored. Set `SWING_DATA_DIR` to keep
 `swing`'s data somewhere else.
 
-## Analyze a clip (M1)
+## Analyze a clip
 
 ```bash
 swing probe clip.MOV                         # what the clip's clock says
@@ -55,6 +58,12 @@ swing analyze clip.MOV --stroke forehand --view side --hand right \
   or use the original file.
 - A span too short for one swing (the whole clip, or what `--start`/`--trim`
   leave) is refused before anything is billed.
+- `--min-score 0.5` treats low-scored keypoints as unseen (use it when the
+  model returns scores; MediaPipe does).
+- `--contacts contacts.json` replaces detected contacts with manual ones
+  within 0.3 s (FR-8): `{"contacts": [12.345, {"time": 15.2}, {"frame": 4100}]}`,
+  with a top-level `"fps"` for frames.
+- `--coarse-only` stops after the candidates, before any full-rate window.
 - `--output-dir` and `--cache-dir` move the run folders and the cache.
 
 Exit codes: 0 done; 1 refused (bad input, or no poses); 2 usage error or not
@@ -68,7 +77,32 @@ Each run writes `squash/data/output/<stamp>_<clip>/`:
 |---|---|
 | `run.json` | status, the request (every option), capture setup, timing verdict, renditions, backend, billed frames, checks, effective config, code version and whether the tree was dirty |
 | `checks.json` | every input check, with its value and limit |
-| `poses.json` | the raw model responses, plus the real time of every posed frame |
+| `poses.json` | the coarse pass's raw model responses, plus the real time of every posed frame |
+| `swings.json` | every candidate with its status (accepted, uncertain, rejected) and reasons; for each swing, start, backswing top, contact (fitted and fastest-frame) and end in real seconds; detection threshold; player re-locks |
+
+Billing: the coarse pass is checked against `--max-billed-frames` before it
+starts, and the fine pass is checked again before any window is sent. A run
+stopped there keeps its candidates in `swings.json`.
+
+## Score against labels (AC-1 to AC-3)
+
+Label each test clip's contacts in a small JSON file, in real seconds or frames:
+
+```json
+{"clip": "fh1.MOV", "fps": 240,
+ "swings": [{"contact": 12.345}, {"contact_frame": 3210}]}
+```
+
+Then score one or more runs, each followed by its labels:
+
+```bash
+swing score squash/data/output/<run1> fh1.labels.json \
+    squash/data/output/<run2> bh1.labels.json --out score.json
+```
+
+It reports recall (AC-1, target 90%), precision (AC-2, 90%) and median
+contact error (AC-3, 8 ms), plus the signed contact bias and the missed and
+false swings per clip. Only accepted swings count as detections.
 
 Renditions and pose responses are cached under `squash/data/cache/`, keyed
 on content and on everything that shapes them (including `--capture-fps`),

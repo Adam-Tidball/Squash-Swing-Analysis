@@ -4,11 +4,13 @@
     swing analyze clip.mov --stroke forehand --view side --hand right \\
         --backend vlmrun --max-billed-frames 20000
 
-M1 scope: ``analyze`` runs ingest, input checks and the coarse pose pass, and
-writes a run folder. Swing detection (M2), metrics and the report (M3), the
-rubric (M4) and baselines, ``compare`` and ``history`` (M5) build on it.
+``analyze`` runs ingest, input checks, the coarse pose pass, swing candidates
+and non-swing rules, the full-rate windows and swing events (M1-M2), and
+writes a run folder with ``swings.json``. ``score`` checks runs against hand
+labels (AC-1 to AC-3). Metrics and the report (M3), the rubric (M4) and
+baselines, ``compare`` and ``history`` (M5) build on it.
 
-Exit codes: 0 done; 1 refused (bad input, or no poses); 2 usage error or not
+Exit codes: 0 done; 1 refused (bad input, no poses or no swings); 2 usage error or not
 built yet; 3 stopped by the frame budget; 4 failed (setup, gateway or model
 error). Once a run folder exists, every exit writes its ``run.json``.
 """
@@ -21,9 +23,14 @@ import sys
 from dataclasses import asdict
 from pathlib import Path
 
-from . import backends, checks, config as cfg
+from . import backends, checks, pipeline
+from . import config as cfg
+from .events import load_overrides
 from .ingest import Capture, IngestError, coarse_renditions, open_source
 from .run import new_run_dir, write_run
+from .score import load_labels
+from .score import score as score_clips
+from .signal import SignalError
 
 DONE, REFUSED, USAGE, BUDGET, FAILED = 0, 1, 2, 3, 4
 LEVEL_MARK = {"ok": "  ok ", "info": " info", "warn": " WARN", "error": "ERROR"}
@@ -57,6 +64,9 @@ def _request(args, backend_kwargs: dict) -> dict:
         "reuse": not args.no_reuse,
         "chunk_frames": cfg.CHUNK_FRAMES,
         "max_billed_frames": args.max_billed_frames,
+        "min_score": args.min_score,
+        "contacts": None if args.contacts is None else str(args.contacts),
+        "coarse_only": args.coarse_only,
     }
 
 
@@ -69,6 +79,8 @@ def _invalid_args(args) -> str | None:
         return f"--coarse-fps must be above 0 (got {args.coarse_fps})"
     if args.max_billed_frames is not None and args.max_billed_frames < 0:
         return f"--max-billed-frames must be 0 or more (got {args.max_billed_frames})"
+    if args.contacts is not None and not args.contacts.is_file():
+        return f"--contacts file not found: {args.contacts}"
     return None
 
 
@@ -160,10 +172,66 @@ def cmd_analyze(args) -> int:
     if checks.worst(post) == "error":
         print(f"no usable poses; see {run_dir / 'checks.json'}")
         return finish("no_poses", REFUSED, pre + post, track=track)
-    code = finish("pose_done", DONE, pre + post, track=track)
+
+    # ── M2: candidates, fine windows, events ──────────────────────────────────
+    items = pre + post
+    try:
+        coarse, candidates, info = pipeline.detect(track, hand=args.hand,
+                                                   min_score=args.min_score)
+    except SignalError as exc:
+        print(f"no swings: {exc}", file=sys.stderr)
+        return finish("no_swings", REFUSED, items, track=track, extra={"error": str(exc)})
+    counts = {s: sum(c.status == s for c in candidates)
+              for s in ("accepted", "uncertain", "rejected")}
+    print(f"candidates: {len(candidates)} ({counts['accepted']} accepted, "
+          f"{counts['uncertain']} uncertain, {counts['rejected']} rejected); "
+          f"threshold {info['threshold']:.2f} torso lengths/s")
+
+    windows, events = [], {}
+    status, code = "swings_done", DONE
+    extra: dict = {}
+    if not args.coarse_only:
+        try:
+            windows = pipeline.plan_windows(source, candidates, cache_dir=cache_dir)
+            print(f"fine pass: {len(windows)} window(s), "
+                  f"{sum(w.rendition.n_frames for w in windows)} frames at full rate")
+            events = pipeline.label_windows(runner, windows, candidates, coarse,
+                                            hand=args.hand, min_score=args.min_score)
+        except backends.BudgetExceeded as exc:
+            print(f"stopped before the fine pass: {exc}", file=sys.stderr)
+            status, code, extra = "budget_exceeded", BUDGET, _partial(exc, budget, runner)
+            windows, events = [], {}            # planned, never posed
+        except Exception as exc:        # noqa: BLE001 (gateway, model: recorded)
+            print(f"failed in the fine pass: {type(exc).__name__}: {exc}", file=sys.stderr)
+            status, code, extra = "failed", FAILED, _partial(exc, budget, runner)
+            windows, events = [], {}
+    else:
+        status = "candidates_only"
+
+    manual = load_overrides(args.contacts) if args.contacts else []
+    doc = pipeline.finish(candidates, info, events, coarse=coarse, windows=windows,
+                          overrides=manual)
+    (run_dir / "swings.json").write_text(json.dumps(doc, indent=2))
+    _print_swings(doc)
+    if doc["unused_overrides"]:
+        print(f"note: {len(doc['unused_overrides'])} manual contact(s) matched no swing: "
+              f"{doc['unused_overrides']}")
+    fine_billed = budget.billed - track.billed
+    finish(status, code, items, track=track,
+           extra={**extra, "swings": doc["counts"], "fine_billed_frames": fine_billed,
+                  "total_billed_frames": budget.billed})
+    print(f"billed {budget.billed} frames in total ({fine_billed} in the fine pass)")
     print(f"wrote {run_dir}")
-    print("next: swing detection arrives in M2")
     return code
+
+
+def _print_swings(doc: dict) -> None:
+    for s in doc["swings"]:
+        cand, ev = s["candidate"], s.get("events")
+        when = f"{ev['contact']:.3f}s ({ev['contact_source']})" if ev else f"~{cand['time']:.2f}s"
+        why = "; ".join(cand["reasons"] + (ev["flags"] if ev else []))
+        print(f"  #{s['id']:<3} {cand['status']:<9} contact {when}"
+              + (f"  — {why}" if why else ""))
 
 
 def _partial(exc: Exception, budget, runner) -> dict:
@@ -172,6 +240,35 @@ def _partial(exc: Exception, budget, runner) -> dict:
             "billed_before_stop": budget.billed,
             "chunks_done": [{**c.rendition.describe(), "cached": c.cached, "billed": c.billed}
                             for c in runner.done]}
+
+
+def cmd_score(args) -> int:
+    if len(args.pairs) % 2:
+        print("refused: give run folders and labels files in pairs", file=sys.stderr)
+        return USAGE
+    clips = []
+    for run_dir, labels in zip(args.pairs[::2], args.pairs[1::2], strict=True):
+        swings = Path(run_dir) / "swings.json"
+        if not swings.is_file():
+            print(f"refused: {swings} not found (run swing analyze first)", file=sys.stderr)
+            return REFUSED
+        clips.append((json.loads(swings.read_text()), load_labels(Path(labels))))
+    result = score_clips(clips)
+    for ac, key in (("AC-1", "recall"), ("AC-2", "precision"), ("AC-3", "median_abs_error_ms")):
+        value = result[ac][key]
+        if value is None:
+            shown = "n/a"
+        elif key == "median_abs_error_ms":
+            shown = f"{value:.1f} ms"
+        else:
+            shown = f"{value:.1%}"
+        print(f"{ac} {key}: {shown}  ({'pass' if result[ac]['pass'] else 'FAIL'})")
+    signed = result["AC-3"]["median_signed_error_ms"]
+    if signed is not None:
+        print(f"contact bias (detected minus labelled): {signed:+.1f} ms median")
+    if args.out:
+        args.out.write_text(json.dumps(result, indent=2))
+    return DONE
 
 
 def cmd_not_yet(milestone: str):
@@ -206,11 +303,23 @@ def parser() -> argparse.ArgumentParser:
     a.add_argument("--trim", type=float, help="analyze only this many real seconds")
     a.add_argument("--no-reuse", action="store_true", help="ignore cached poses")
     a.add_argument("--mediapipe-model", type=Path, help="path to pose_landmarker_heavy.task")
+    a.add_argument("--min-score", type=float, default=cfg.MIN_KEYPOINT_SCORE,
+                   help="treat keypoints scored below this as unseen")
+    a.add_argument("--contacts", type=Path,
+                   help="JSON of manual contact times that replace detected ones (FR-8)")
+    a.add_argument("--coarse-only", action="store_true",
+                   help="stop after finding candidates (no full-rate windows)")
     a.add_argument("--output-dir", type=Path,
                    help=f"where run folders go (default {cfg.OUTPUT_DIR})")
     a.add_argument("--cache-dir", type=Path,
                    help=f"renditions and pose cache (default {cfg.CACHE_DIR})")
     a.set_defaults(func=cmd_analyze)
+
+    sc = sub.add_parser("score", help="score runs against hand labels (AC-1 to AC-3)")
+    sc.add_argument("pairs", nargs="+", metavar="RUN_DIR LABELS",
+                    help="one or more run folders, each followed by its labels JSON")
+    sc.add_argument("--out", type=Path, help="write the score JSON here")
+    sc.set_defaults(func=cmd_score)
 
     for name, ms in (("baseline", "M5"), ("compare", "M5"), ("history", "M5")):
         s = sub.add_parser(name, help=f"arrives in {ms}")

@@ -442,7 +442,7 @@ def latest_run(tmp_path) -> dict:
 def test_cli_analyze_writes_a_complete_run(clips, tmp_path):
     assert analyze(clips["native"], tmp_path, "--backend", "fake") == 0
     run = latest_run(tmp_path)
-    assert run["status"] == "pose_done"
+    assert run["status"] == "swings_done"
     assert run["capture"] == {"stroke": "forehand", "view": "side", "hand": "right",
                               "capture_fps": None}
     assert run["source"]["timing"]["verdict"] == "native"

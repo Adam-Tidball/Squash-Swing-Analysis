@@ -6,6 +6,15 @@ first. Anything that changes cost or scope is an open question in
 
 | Date | Decision | Reason |
 |---|---|---|
+| 2026-11-06 | M2 started before the M0 review, and M2 stops for review as the RFP asks (M2_REVIEW.md) | Adam asked for M2. Every detection and event threshold is a config starting point with its reason, to be calibrated by AC-1 to AC-3 on labelled clips. |
+| 2026-11-06 | Contact = vertex of a parabola fitted to wrist speed within ±40 ms of the fastest frame; the fastest frame is recorded too | Argmax alone missed by a median 8.3 ms on synthetic swings, failing AC-3 on clean data. ±40 ms gave 1.6 ms, and is narrower than ±60 ms in case real peaks are asymmetric. |
+| 2026-11-06 | Speed smoothing spans a fixed 12.5 ms of real time (3 frames at 240 fps); sparser tracks are not smoothed | The 3-sample filter at the 15 fps coarse rate averaged 0.2 s and flattened a drive's peak to about a third. |
+| 2026-11-06 | Candidate threshold = max(3 torso/s, 0.5 × the 90th-percentile speed peak), with peaks merged within 0.8 s | It's relative, because absolute wrist speeds depend on the player and the view; the floor covers clips with few swings. Starting points for AC-1/AC-2. |
+| 2026-11-06 | Rejected candidates stay in swings.json with the rule and the measured value; poorly seen peaks are "uncertain", not rejected | FR-10 says "reject or flag". Keeping them makes detection reviewable against labels. |
+| 2026-11-06 | Player lock: a poor box match counts as unseen; re-lock on the largest person after 0.5 s, recorded | Swapping onto another person mid-swing would corrupt every metric; a gap is honest. |
+| 2026-11-06 | Swing start goes back past the backswing turnaround to where the backswing's movement begins | The first speed dip walking back from contact is the top of the backswing, not the start of the swing. |
+| 2026-11-06 | Fine windows merge while the union stays within 900 frames | Overlapping swings are posed and billed once. |
+| 2026-11-06 | swings.json holds no timestamps or run ids | AC-5: a cached re-run must reproduce it byte for byte. |
 | 2026-11-05 | Subsampling uses ffmpeg `select` (first source frame at or after each slot) with `-fps_mode vfr`, not the `fps` filter | The `fps` filter put source frame 8k+3 in slot k (12.5 ms early at 30 fps, more than the 8 ms contact target) and duplicated frames above the source rate. `select` keeps real frames with their own timestamps and never duplicates. Verified with frame-ID clips in the tests. |
 | 2026-11-05 | Seeks snap to the first source frame at or after the requested time (tolerance 1e-5 s) | An input seek labels that frame zero; labelling it with the requested time was off by up to one frame. The tolerance absorbs ffprobe's 6-decimal rounding, which otherwise skipped a frame at chunk seams. |
 | 2026-11-05 | Coarse chunks are cut on the output frame grid | Cutting in seconds left sub-frame tail chunks that encoded empty files and crashed. |
