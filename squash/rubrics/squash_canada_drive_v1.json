@@ -1,0 +1,141 @@
+{
+  "id": "squash_canada_drive",
+  "version": 1,
+  "title": "Forehand and backhand drive, after Squash Canada",
+  "source": "https://squash.ca/wp-content/uploads/2013/07/The-Forehand-and-Backhand-Drive.pdf",
+  "strokes": ["forehand", "backhand"],
+  "notes": [
+    "Standards are the RFP's summary of the Squash Canada drive criteria. They are qualitative; no number in this file is a threshold.",
+    "Geometry checks name a feature and a rule shape. 'threshold' means one cut point, with the direction of 'meets' learned from labels; 'band' means a range, learned from good reps. The numbers come only from calibration (swing calibrate) against a coach's labels.",
+    "Vision checks map each answer label to a verdict. Their agreement with the coach is measured the same way before they are shown."
+  ],
+  "checks": [
+    {
+      "id": "racket_preparation",
+      "name": "Racket preparation",
+      "standard": "Racket head high, back and above the shoulder; elbow bent, wrist cocked.",
+      "reliability_estimate": "medium",
+      "geometry": {"feature": "wrist_above_shoulder_at_backswing", "rule": "threshold",
+                   "unit": "torso lengths, up positive"},
+      "vision": {"frame": "backswing_top",
+                 "question": "Where is the racket head relative to the player's hitting shoulder?",
+                 "labels": {
+                   "above_shoulder": {"meaning": "The racket head is clearly above the hitting shoulder.", "verdict": "meets"},
+                   "level": {"meaning": "The racket head is about level with the shoulder.", "verdict": "needs_work"},
+                   "below_shoulder": {"meaning": "The racket head is below the shoulder.", "verdict": "needs_work"},
+                   "cannot_tell": {"meaning": "The racket head is not visible or too blurred to judge.", "verdict": "cannot_assess"}}}
+    },
+    {
+      "id": "body_position",
+      "name": "Body position",
+      "standard": "Hips and shoulders sideways to the oncoming ball.",
+      "reliability_estimate": "medium",
+      "geometry": {"feature": "shoulder_width_at_contact", "rule": "threshold",
+                   "unit": "torso lengths (apparent 2D width)",
+                   "note": "Which width means 'sideways' depends on the camera, so the direction is learned per setup."},
+      "vision": {"frame": "contact",
+                 "question": "How are the player's hips and shoulders turned relative to the front wall?",
+                 "labels": {
+                   "sideways": {"meaning": "Hips and shoulders are turned sideways, side-on to the front wall.", "verdict": "meets"},
+                   "facing_front": {"meaning": "Hips and shoulders face the front wall.", "verdict": "needs_work"},
+                   "cannot_tell": {"meaning": "The body is not clear enough to judge.", "verdict": "cannot_assess"}}}
+    },
+    {
+      "id": "weight_transfer",
+      "name": "Weight transfer",
+      "standard": "Weight moves onto the lead foot as the ball approaches.",
+      "reliability_estimate": "medium",
+      "geometry": {"feature": "hip_shift_toward_lead_foot", "rule": "threshold",
+                   "unit": "torso lengths, positive toward the lead ankle"}
+    },
+    {
+      "id": "stride_balance",
+      "name": "Stride and balance",
+      "standard": "Comfortable, balanced stride.",
+      "reliability_estimate": "medium",
+      "geometry": {"feature": "stride_length", "rule": "band", "unit": "torso lengths between ankles"}
+    },
+    {
+      "id": "contact_position",
+      "name": "Contact position",
+      "standard": "Slightly ahead of the hitting shoulder, farther on a crosscourt.",
+      "reliability_estimate": "medium",
+      "geometry": {"feature": "wrist_ahead_of_shoulder_at_contact", "rule": "threshold",
+                   "unit": "torso lengths along image x",
+                   "note": "Which way is 'ahead' depends on the view and stroke, so the direction is learned per setup."}
+    },
+    {
+      "id": "spacing",
+      "name": "Spacing",
+      "standard": "Not cramped and not overreaching.",
+      "reliability_estimate": "low: proxy, the ball isn't measured",
+      "geometry": {"feature": "wrist_reach_at_contact", "rule": "band",
+                   "unit": "torso lengths from the hitting shoulder to the wrist"}
+    },
+    {
+      "id": "contact_height",
+      "name": "Contact height",
+      "standard": "Top of the bounce, about knee height.",
+      "reliability_estimate": "low",
+      "geometry": {"feature": "wrist_above_front_knee_at_contact", "rule": "band",
+                   "unit": "torso lengths, up positive"},
+      "vision": {"frame": "contact",
+                 "question": "At what height is the racket meeting the ball, relative to the player's knee?",
+                 "labels": {
+                   "knee_height": {"meaning": "About knee height.", "verdict": "meets"},
+                   "higher": {"meaning": "Clearly above the knee.", "verdict": "needs_work"},
+                   "lower": {"meaning": "Clearly below the knee, near the floor.", "verdict": "needs_work"},
+                   "cannot_tell": {"meaning": "The racket or ball is not visible.", "verdict": "cannot_assess"}}}
+    },
+    {
+      "id": "arm_at_contact",
+      "name": "Arm at contact",
+      "standard": "Arm and wrist extended.",
+      "reliability_estimate": "medium for the elbow, low for the wrist",
+      "geometry": {"feature": "elbow_angle_at_contact", "rule": "threshold", "unit": "degrees (2D)"}
+    },
+    {
+      "id": "swing_path",
+      "name": "Swing path",
+      "standard": "Low to high through the contact zone.",
+      "reliability_estimate": "medium",
+      "geometry": {"feature": "wrist_rise_at_contact", "rule": "threshold",
+                   "unit": "torso lengths/s, up positive"}
+    },
+    {
+      "id": "racket_face",
+      "name": "Racket face",
+      "standard": "Slightly open.",
+      "reliability_estimate": "low: likely blurred",
+      "vision": {"frame": "contact",
+                 "question": "Look at the racket strings at this moment. How is the face angled?",
+                 "labels": {
+                   "open": {"meaning": "The strings face slightly upward (an open face).", "verdict": "meets"},
+                   "square": {"meaning": "The strings face straight ahead toward the front wall.", "verdict": "needs_work"},
+                   "closed": {"meaning": "The strings face downward toward the floor (a closed face).", "verdict": "needs_work"},
+                   "cannot_tell": {"meaning": "The strings are not visible or too blurred to judge.", "verdict": "cannot_assess"}}}
+    },
+    {
+      "id": "follow_through",
+      "name": "Follow-through",
+      "standard": "Toward the front wall, finishing with elbow bent and wrist cocked.",
+      "reliability_estimate": "medium",
+      "geometry": {"feature": "wrist_above_shoulder_at_finish", "rule": "threshold",
+                   "unit": "torso lengths, up positive"},
+      "vision": {"frame": "finish",
+                 "question": "Where has the racket finished after the swing?",
+                 "labels": {
+                   "front_wall": {"meaning": "Followed through toward the front wall, finishing up in front of the body.", "verdict": "meets"},
+                   "across_body": {"meaning": "Wrapped around across the body.", "verdict": "needs_work"},
+                   "short": {"meaning": "Stopped early with little follow-through.", "verdict": "needs_work"},
+                   "cannot_tell": {"meaning": "The racket is not visible or too blurred to judge.", "verdict": "cannot_assess"}}}
+    },
+    {
+      "id": "forearm_rotation_grip",
+      "name": "Forearm rotation, grip",
+      "standard": "Pronation or supination through contact; correct grip.",
+      "reliability_estimate": "can't assess",
+      "not_assessed": "Not visible from this footage: the forearm's rotation and the grip need a closer or second camera."
+    }
+  ]
+}

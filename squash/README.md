@@ -5,16 +5,18 @@ technique report. This project lives in a fork of
 [jeremyipark/vision-demos](https://github.com/jeremyipark/vision-demos)
 (Apache-2.0) and builds on its [`running`](../running) demo.
 
-**Stage: M3 (metrics and report).** `swing analyze` ingests a clip with
+**Stage: M4 (technique assessment).** `swing analyze` ingests a clip with
 real-time timing, runs the input checks and a coarse pose pass, finds
 candidate swings and rejects non-swings, poses full-rate windows around
 them, and labels each swing's start, backswing top, contact and end (M2).
-It then measures the RFP's v1 body metrics per swing, and writes an
-annotated video, a slowed clip per swing, a contact sheet and `report.html`
-(M3). `swing score` checks swing detection against hand labels (AC-1 to
-AC-3). M2's review items are in [M2_REVIEW.md](M2_REVIEW.md). M1 to M3 were
-built before the M0 and M2 reviews, at Adam's request; M0 itself still needs
-real 240 fps footage and a key. See [PROPOSAL.md](PROPOSAL.md) for the plan and
+It measures the RFP's v1 body metrics and writes an annotated video, swing
+clips, a contact sheet and `report.html` (M3). It then judges each drive
+against the coaching rubric, with evidence for every verdict (M4).
+Verdicts need calibration against a coach's labels first: see "Technique
+verdicts" below. `swing score` checks swing detection against hand labels
+(AC-1 to AC-3). M2's review items are in [M2_REVIEW.md](M2_REVIEW.md). M1 to
+M4 were built before the M0 and M2 reviews, at Adam's request. M0 itself
+still needs real 240 fps footage and a key, and AC-10 needs a coach. See [PROPOSAL.md](PROPOSAL.md) for the plan and
 [DECISIONS.md](DECISIONS.md) for the choices made along the way.
 
 ## Set up
@@ -83,7 +85,8 @@ Each run writes `squash/data/output/<stamp>_<clip>/`:
 | `checks.json` | every input check, with its value and limit |
 | `poses.json` | the coarse pass's raw model responses, plus the real time of every posed frame |
 | `swings.json` | every candidate with its status (accepted, uncertain, rejected) and reasons; for each swing, start, backswing top, contact (fitted and fastest-frame) and end in real seconds, and its metrics; the session summary (medians, swing-to-swing SD, wrist-path spread, most different swings); detection threshold; player re-locks |
-| `report.html` | the readable summary: technique priorities (M4, marked as not assessed yet), session medians, baseline changes (M5, marked as not yet), most different swings with their clips, wrist curves, contact frames, every swing, data-quality warnings |
+| `report.html` | the readable summary: technique priorities with side-by-side clips and evidence, session medians, baseline changes (M5, marked as not yet), most different swings, wrist curves, contact frames, verdicts by check and by swing with evidence, every swing, data-quality warnings |
+| `evidence/NN_<frame>.jpg` | each swing's backswing-top, contact and finish frames, cropped to the player: the evidence behind its verdicts |
 | `<clip>_annotated.mp4` | the coarse pass at real speed with the player's skeleton, the hitting-wrist trail, swing markers and a metrics panel |
 | `swings/NN.mp4` | each swing's full-rate window, slowed to 30 fps (8x for a 240 fps clip), contact marked |
 | `contact_sheet.png` | every swing's contact frame, cropped to the player |
@@ -104,6 +107,60 @@ between runs with the same setup.
 Billing: the coarse pass is checked against `--max-billed-frames` before it
 starts, and the fine pass is checked again before any window is sent. A run
 stopped there keeps its candidates in `swings.json`.
+
+## Technique verdicts (M4)
+
+The rubric ([rubrics/squash_canada_drive_v1.json](rubrics/squash_canada_drive_v1.json))
+lists the RFP's 12 checks, each with its standard and what is measured:
+a geometry feature from the keypoints, a vision question on a key frame
+(backswing top, contact, finish), or both. It holds **no thresholds**. Every
+verdict is **Meets**, **Needs work** or **Can't assess**, and carries its
+measured value, evidence frame, confidence and rubric rule (AC-11).
+
+A check gives Meets or Needs work only once it is calibrated for the setup
+(view, hand, stroke) and agrees with the coach on held-out swings (AC-10).
+Until then it is Can't assess, with the reason, and its measured value is
+still shown. Low confidence is always Can't assess. So is geometry that
+disagrees with vision. So is forearm rotation and grip, which this footage
+can't show.
+
+The loop:
+
+```bash
+swing analyze fh1.MOV --stroke forehand --view side --hand right --backend vlmrun \
+    --max-billed-frames 30000                    # add --vision typesafe --max-vision-reads 120
+swing label squash/data/output/<run>             # writes label.html into the run folder
+# the coach opens label.html, watches each clip, picks a verdict per check,
+# ticks good reps, and downloads labels.json
+
+swing calibrate --view side --hand right --stroke forehand \
+    --train squash/data/output/<run1> run1-labels.json \
+    --train squash/data/output/<run2> run2-labels.json \
+    --heldout squash/data/output/<run3> run3-labels.json
+
+swing analyze fh2.MOV --stroke forehand --view side --hand right ...   # now gives verdicts
+```
+
+`swing calibrate` fits each geometry check on the training labels. A
+`threshold` check learns its cut point and which side is "meets"; a `band`
+check learns its range from the good reps. Agreement is then measured on
+the held-out labels, which must be different swings. It prints each check's
+agreement and whether it is shown. It also says whether AC-10 is met:
+at least 40 held-out drives labelled by a coach, with every shown check at
+80% agreement or better. Vision checks fit nothing, so all their labelled
+swings count toward their agreement.
+
+The report then leads with at most two **priorities**: checks that say
+Needs work on at least 2 swings and a quarter of those assessed. Each comes
+with an example clip and evidence frame side by side with the best rep.
+The labelling page hides the tool's own verdicts, so the coach's labels
+stay independent.
+
+Vision: `--vision typesafe` asks TypeSafe System One on the VLM Run Gateway
+(the deadlift demo's pattern, untested here), with reads cached and
+`--max-vision-reads` checked before the first read. It needs `pip install
+"squash-swing[m0]"` for its SDK. `--vision none` (the default) runs
+geometry only.
 
 ## Score against labels (AC-1 to AC-3)
 

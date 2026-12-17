@@ -62,6 +62,7 @@ td.num, th.num { text-align:right; } .low { color:var(--muted); }
 .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px; }
 video, img { max-width:100%; border-radius:6px; }
 svg text { fill:var(--muted); font-size:11px; }
+details { margin:6px 0; } summary { cursor:pointer; padding:4px 0; }
 """
 
 
@@ -182,10 +183,7 @@ def build(*, run: dict, doc: dict, curves: dict[int, dict], files: dict) -> str:
                  "</div>")
 
     parts.append("<h2>Technique priorities</h2>")
-    parts.append('<div class="note">Not assessed yet. The coaching rubric and its verdicts '
-                 "arrive in M4, after calibration against a coach's labels (AC-10). Nothing in "
-                 "this report is a technique judgement; it measures the body, not the shot."
-                 "</div>")
+    parts.extend(_priorities(doc, by_id, files))
 
     parts.append("<h2>Session medians</h2>")
     meds, sds, counts = (session.get("medians") or {}, session.get("consistency_sd") or {},
@@ -245,6 +243,12 @@ def build(*, run: dict, doc: dict, curves: dict[int, dict], files: dict) -> str:
         parts.append("<h2>Contact frames</h2>")
         parts.append(f'<img src="{_e(files["contact_sheet"])}" alt="Contact frame of every swing">')
 
+    if doc.get("assessment"):
+        parts.append("<h2>Verdicts by check</h2>")
+        parts.append(_verdict_table(doc))
+        parts.append("<h2>Verdicts by swing, with evidence</h2>")
+        parts.append(_verdict_details(doc))
+
     parts.append("<h2>Every swing</h2>")
     rows = []
     for s in swings:
@@ -286,6 +290,144 @@ def build(*, run: dict, doc: dict, curves: dict[int, dict], files: dict) -> str:
             "<meta name='viewport' content='width=device-width, initial-scale=1'>"
             f"<title>Swing report</title><style>{CSS}</style></head><body><main>"
             + "".join(parts) + "</main></body></html>")
+
+
+VERDICT_WORDS = {"meets": "Meets", "needs_work": "Needs work", "cannot_assess": "Can't assess"}
+
+
+def _priorities(doc: dict, by_id: dict, files: dict) -> list[str]:
+    a = doc.get("assessment")
+    if not a:
+        return ['<div class="note">Not assessed: this run has no rubric assessment.</div>']
+    shown = a.get("checks_shown") or []
+    if a.get("calibration") is None:
+        return ['<div class="note">No verdicts yet. The rubric\'s standards are qualitative, '
+                "so every check is calibrated against a coach's labels for this setup before "
+                "it can say Meets or Needs work (AC-10). Until then each check shows its "
+                "measured value as Can't assess. To calibrate: <code>swing label</code> on "
+                "labelled runs, then <code>swing calibrate</code>.</div>"]
+    out = []
+    if not shown:
+        out.append('<div class="note">A calibration exists for this setup, but no check '
+                   "reached AC-10's agreement with the coach on held-out swings, so none is "
+                   "shown as a verdict.</div>")
+        return out
+    pri = a.get("priorities") or []
+    if not pri:
+        out.append(f'<div class="note">No recurring fault among the calibrated checks '
+                   f'({_e(", ".join(shown))}).</div>')
+        return out
+    for k, p in enumerate(pri, 1):
+        ex, best = p["examples"][0], p["best_rep"]
+        others = ", ".join(f"#{s}" for s in p["examples"][1:]) or "none"
+        out.append(f'<div class="card"><strong>{k}. {_e(p["name"])}</strong> — needs work on '
+                   f'{p["needs_work"]} of {p["assessed"]} swings assessed '
+                   f'({p["share"]:.0%}).<br><span class="meta">Standard: '
+                   f'{_e(p["standard"].rstrip("."))}. '
+                   f"Other examples: {_e(others)}.</span><div class=\"cards\">"
+                   f'{_tile(by_id, files, ex, p["check"], "Needs work")}'
+                   f'{_tile(by_id, files, best, p["check"], "Best rep")}</div></div>')
+    return out
+
+
+def _tile(by_id: dict, files: dict, sid: int | None, cid: str, title: str) -> str:
+    """One side of a priority's side-by-side: evidence frame and clip."""
+    if sid is None:
+        return f'<div class="card"><strong>{title}</strong><p class="meta">none</p></div>'
+    clip = files.get("clips", {}).get(sid)
+    evidence = (by_id[sid].get("assessment", {}).get(cid) or {}).get("evidence") or {}
+    img = next((evidence[s]["image"] for s in ("geometry", "vision")
+                if (evidence.get(s) or {}).get("image")), None)
+    frame = _check_frame(by_id[sid], cid)
+    media = (f'<video src="{_e(clip)}" controls muted playsinline preload="metadata">'
+             "</video>") if clip else ""
+    pic = f'<img src="{_e(img)}" alt="{_e(title)} at {_e(frame)}">' if img else ""
+    return f'<div class="card"><strong>{title}: swing #{sid}</strong>{pic}{media}</div>'
+
+
+def _check_frame(swing: dict, cid: str) -> str:
+    ev = (swing.get("assessment", {}).get(cid) or {}).get("evidence") or {}
+    for src in ("geometry", "vision"):
+        if (ev.get(src) or {}).get("frame"):
+            return ev[src]["frame"].replace("_", " ")
+    return "key frame"
+
+
+def _verdict_table(doc: dict) -> str:
+    swings = [s for s in doc["swings"] if s["candidate"]["status"] == "accepted"
+              and s.get("assessment")]
+    if not swings:
+        return '<div class="note">No accepted swing was assessed.</div>'
+    shown = set((doc.get("assessment") or {}).get("checks_shown") or [])
+    rows = []
+    for cid, first in swings[0]["assessment"].items():
+        counts = {v: sum(s["assessment"][cid]["verdict"] == v for s in swings)
+                  for v in VERDICT_WORDS}
+        status = ("calibrated" if cid in shown else
+                  "not assessed from this footage" if first.get("evidence") is None else
+                  "not calibrated")
+        rows.append(f"<tr><td>{_e(cid.replace('_', ' ').capitalize())}</td>"
+                    f"<td class='num'>{counts['meets']}</td>"
+                    f"<td class='num'>{counts['needs_work']}</td>"
+                    f"<td class='num'>{counts['cannot_assess']}</td><td>{_e(status)}</td></tr>")
+    return ('<div class="scroll"><table><tr><th>Check</th><th class="num">Meets</th>'
+            '<th class="num">Needs work</th><th class="num">Can\'t assess</th>'
+            f"<th>Status</th></tr>{''.join(rows)}</table></div>")
+
+
+def _rule_text(rule: dict) -> str:
+    g = rule.get("geometry") or {}
+    if g.get("rule") == "threshold":
+        side = "at or above" if g.get("direction") == "above" else "at or below"
+        fit = f"meets {side} {g['threshold']:.3g}"
+    elif g.get("rule") == "band":
+        fit = f"meets within {g['lo']:.3g} to {g['hi']:.3g}"
+    else:
+        fit = None
+    if fit and g.get("heldout_agreement") is not None:
+        fit += f" ({g['heldout_agreement']:.0%} agreement on {g['heldout_n']} held-out)"
+    v = rule.get("vision") or {}
+    if v.get("heldout_agreement") is not None:
+        vfit = (f"vision labels as mapped in the rubric ({v['heldout_agreement']:.0%} "
+                f"agreement on {v['heldout_n']} held-out)")
+        fit = f"{fit}; {vfit}" if fit else vfit
+    return f"{rule['standard']} [{rule['rubric']}; {fit or 'no calibrated rule'}]"
+
+
+def _verdict_details(doc: dict) -> str:
+    out = []
+    for s in doc["swings"]:
+        a = s.get("assessment")
+        if not a:
+            continue
+        rows = []
+        for cid, v in a.items():
+            ev = v.get("evidence") or {}
+            g, vis = ev.get("geometry") or {}, ev.get("vision") or {}
+            shown = []
+            if g.get("value") is not None:
+                shown.append(f"{g['value']:.3g} {g.get('unit') or ''}".strip())
+            if vis.get("answer"):
+                shown.append(f"vision: {vis['answer']} ({(vis.get('probability') or 0):.0%})")
+            value = "; ".join(shown) or "—"
+            frame = g.get("frame") or vis.get("frame")
+            img = g.get("image") or vis.get("image")
+            when = g.get("time")
+            where = (f'<a href="{_e(img)}">{_e(frame)}</a>' if img else _e(frame or "—"))
+            if when is not None:
+                where += f" {when:.3f} s"
+            conf = g.get("confidence")
+            rows.append(f"<tr><td>{_e(cid.replace('_', ' '))}</td>"
+                        f"<td>{_e(VERDICT_WORDS[v['verdict']])}</td><td>{_e(value)}</td>"
+                        f"<td class='num'>{'—' if conf is None else f'{conf:.2f}'}</td>"
+                        f"<td>{where}</td><td class='low'>{_e(_rule_text(v['rule']))}"
+                        + (f"<br>{_e(v['reason'])}" if v.get("reason") else "") + "</td></tr>")
+        out.append(f"<details><summary>Swing #{s['id']} · contact "
+                   f"{s['events']['contact']:.3f} s</summary><div class='scroll'><table>"
+                   "<tr><th>Check</th><th>Verdict</th><th>Measured</th><th class='num'>Conf.</th>"
+                   f"<th>Evidence frame</th><th>Rule</th></tr>{''.join(rows)}</table></div>"
+                   "</details>")
+    return "".join(out) or '<div class="note">No swing was assessed.</div>'
 
 
 def _brief(ms: dict) -> str:

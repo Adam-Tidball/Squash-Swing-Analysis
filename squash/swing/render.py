@@ -286,6 +286,31 @@ def frame_at(rendition: Rendition, pt: PlayerTrack, t: float) -> tuple[np.ndarra
     return None
 
 
+def crop_player(frame: np.ndarray, pt: PlayerTrack, row: int, *, pad: float = 0.6
+                ) -> tuple[Image.Image, tuple[float, float]]:
+    """The frame cropped round the player (padded: the racket reaches past the
+    body), and the crop's top-left corner in frame pixels."""
+    box = pt.boxes[row] if np.isfinite(pt.boxes[row]).all() else np.array([0, 0, 1, 1.0])
+    x, y, bw, bh = box
+    x0, y0 = max(0.0, x - pad * bw), max(0.0, y - pad * bh * 0.5)
+    x1, y1 = min(1.0, x + bw * (1 + pad)), min(1.0, y + bh * (1 + pad * 0.5))
+    px = (int(x0 * pt.width), int(y0 * pt.height), int(x1 * pt.width), int(y1 * pt.height))
+    return Image.fromarray(frame).crop(px), (px[0], px[1])
+
+
+def evidence_image(frame: np.ndarray, pt: PlayerTrack, row: int, *, hand: str,
+                   label: str) -> Image.Image:
+    """A key frame for the report: cropped to the player, skeleton drawn, labelled."""
+    img, off = crop_player(frame, pt, row)
+    scale = cfg.THUMB_HEIGHT / img.height
+    img = img.resize((max(1, int(img.width * scale)), cfg.THUMB_HEIGHT))
+    d = ImageDraw.Draw(img)
+    draw_player(d, pt.xy[row], hand=hand, scale=scale, offset=off, width=2)
+    d.rectangle([0, 0, img.width, 22], fill=PANEL_COLOR)
+    d.text((6, 4), label, fill=TEXT_COLOR, font=font(14))
+    return img
+
+
 def contact_sheet(items: list[dict], out: Path, *, hand: str) -> int:
     """Every swing's contact frame, cropped to the player, in a grid.
 
@@ -297,21 +322,8 @@ def contact_sheet(items: list[dict], out: Path, *, hand: str) -> int:
         if got is None:
             continue
         frame, row = got
-        pt = it["track"]
-        box = pt.boxes[row] if np.isfinite(pt.boxes[row]).all() else np.array([0, 0, 1, 1.0])
-        x, y, bw, bh = box
-        pad = 0.6                                   # the racket reaches past the body
-        x0, y0 = max(0.0, x - pad * bw), max(0.0, y - pad * bh * 0.5)
-        x1, y1 = min(1.0, x + bw * (1 + pad)), min(1.0, y + bh * (1 + pad * 0.5))
-        px = (x0 * pt.width, y0 * pt.height, x1 * pt.width, y1 * pt.height)
-        img = Image.fromarray(frame).crop(tuple(int(v) for v in px))
-        scale = cfg.THUMB_HEIGHT / img.height
-        img = img.resize((max(1, int(img.width * scale)), cfg.THUMB_HEIGHT))
-        d = ImageDraw.Draw(img)
-        draw_player(d, pt.xy[row], hand=hand, scale=scale, offset=(px[0], px[1]), width=2)
-        d.rectangle([0, 0, img.width, 22], fill=PANEL_COLOR)
-        d.text((6, 4), f"#{it['id']}  {it['contact']:.3f} s", fill=TEXT_COLOR, font=font(14))
-        tiles.append(img)
+        tiles.append(evidence_image(frame, it["track"], row, hand=hand,
+                                    label=f"#{it['id']}  {it['contact']:.3f} s"))
     if not tiles:
         return 0
     cols = min(4, len(tiles))

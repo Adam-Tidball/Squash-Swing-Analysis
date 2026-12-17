@@ -4,7 +4,8 @@
                  -> full-rate windows around accepted/uncertain candidates
                  -> player lock per window (seeded from the coarse box)
                  -> events per swing -> manual overrides
-                 -> metrics per swing + session summary -> swings.json
+                 -> metrics per swing + session summary
+                 -> rubric features, vision answers, verdicts, priorities -> swings.json
 
 Nothing here calls a model directly; poses come through ``CachedPose``, so
 the whole pipeline runs offline on cached or fake poses.
@@ -15,6 +16,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from . import config as cfg
+from .assess import Assessor, assess_all, priorities
 from .backends.base import CachedPose, PoseTrack, join
 from .detect import ACCEPTED, REJECTED, UNCERTAIN, Candidate, find_candidates
 from .events import SwingEvents, apply_overrides, label_events
@@ -23,7 +25,7 @@ from .ingest import Rendition, Source, make_rendition
 from .signal import SignalError
 from .track import PlayerTrack, player_track
 
-SWINGS_CONTRACT = "swings-v2"
+SWINGS_CONTRACT = "swings-v3"
 
 
 @dataclass
@@ -94,7 +96,8 @@ def label_windows(runner: CachedPose, windows: list[Window], candidates: list[Ca
 def swings_document(candidates: list[Candidate], info: dict, events: dict, *,
                     coarse: PlayerTrack, unused_overrides: list[float],
                     windows: list[Window], metrics: dict[int, dict] | None = None,
-                    session: dict | None = None) -> dict:
+                    session: dict | None = None, assessed: dict[int, dict] | None = None,
+                    assessment_info: dict | None = None) -> dict:
     """Deterministic for the same poses: no timestamps or run ids (AC-5)."""
     swings = []
     for i, cand in enumerate(candidates):
@@ -103,6 +106,7 @@ def swings_document(candidates: list[Candidate], info: dict, events: dict, *,
         if isinstance(ev, SwingEvents):
             entry["events"] = ev.as_dict()
             entry["metrics"] = (metrics or {}).get(i)
+            entry.update((assessed or {}).get(i) or {})
         elif ev is not None:
             entry["events"] = None
             entry["candidate"]["reasons"].append(ev)
@@ -119,6 +123,7 @@ def swings_document(candidates: list[Candidate], info: dict, events: dict, *,
                     for w in windows],
         "unused_overrides": unused_overrides,
         "session": session,
+        "assessment": assessment_info,
         "swings": swings,
     }
 
@@ -150,9 +155,9 @@ def measure(candidates: list[Candidate], events: dict, tracks: dict[int, PlayerT
 
 def finish(candidates: list[Candidate], info: dict, events: dict, *, coarse: PlayerTrack,
            windows: list[Window], overrides: list[float],
-           tracks: dict[int, PlayerTrack] | None = None, hand: str = "right"
-           ) -> tuple[dict, dict[int, dict]]:
-    """Apply manual contacts, measure, and build ``swings.json``.
+           tracks: dict[int, PlayerTrack] | None = None, hand: str = "right",
+           assessor: Assessor | None = None) -> tuple[dict, dict[int, dict]]:
+    """Apply manual contacts, measure, assess, and build ``swings.json``.
 
     Returns ``(swings document, aligned curves by candidate index)``.
     """
@@ -160,6 +165,13 @@ def finish(candidates: list[Candidate], info: dict, events: dict, *, coarse: Pla
                 for i in range(len(candidates))]
     unused = apply_overrides(labelled, overrides) if overrides else []
     metrics, session, curves = measure(candidates, events, tracks or {}, hand=hand)
+    assessed, assessment_info = ({}, None)
+    if assessor is not None:
+        assessed, assessment_info = assess_all(assessor, candidates, events, tracks or {},
+                                               windows)
     doc = swings_document(candidates, info, events, coarse=coarse, unused_overrides=unused,
-                          windows=windows, metrics=metrics, session=session)
+                          windows=windows, metrics=metrics, session=session,
+                          assessed=assessed, assessment_info=assessment_info)
+    if assessor is not None:
+        doc["assessment"]["priorities"] = priorities(doc["swings"], assessor.rubric)
     return doc, curves

@@ -6,6 +6,19 @@ first. Anything that changes cost or scope is an open question in
 
 | Date | Decision | Reason |
 |---|---|---|
+| 2026-12-17 | M4 built before the M0 and M2 reviews | Adam asked for M4. With no coach labels yet, every check is Can't assess until calibrated; the machinery is built and tested on synthetic labels. |
+| 2026-12-17 | The rubric file holds standards and what to measure, never numbers; loading refuses a threshold in it | RFP: the agent must not invent thresholds; the source's standards are qualitative. |
+| 2026-12-17 | Threshold rules learn their direction from the labels, per setup (view, hand, stroke) | Which way is "good" depends on the camera: apparent shoulder width means "sideways" in opposite directions from the side and from behind. |
+| 2026-12-17 | Band rules (spacing, contact height, stride) take their range from the good reps, or the Meets swings when fewer than 5 reps are marked good | RFP: spacing is judged "against the player's good reps". |
+| 2026-12-17 | Held-out labels are given explicitly (`--heldout`), never split off automatically; overlap with training is refused | AC-10 says held-out; an explicit set is reproducible and can't leak into fitting. |
+| 2026-12-17 | A check is shown only with >= 10 held-out swings at >= 80% agreement; fitting needs >= 5 training swings of each verdict | AC-10's 80%, plus floors so a lucky 2-of-2 isn't "reliable". Starting points. |
+| 2026-12-17 | AC-10 "pass" requires >= 40 held-out drives, all labelled by a coach | The RFP's test set and its "qualified coach". Player labels calibrate but don't pass AC-10. |
+| 2026-12-17 | Geometry and vision disagreeing gives Can't assess, with both shown | A verdict that half the evidence contradicts would be a guess. |
+| 2026-12-17 | A vision answer needs probability >= 0.6, and every question has a cannot-tell label | RFP: low confidence becomes Can't assess, never a guess. Starting point. |
+| 2026-12-17 | Rubric file is JSON, not YAML | No YAML dependency; same content. |
+| 2026-12-17 | The labelling page is a static HTML file that downloads labels.json, and hides the tool's verdicts | Works offline with no server; blind labels keep AC-10 honest. |
+| 2026-12-17 | Features and raw vision answers are stored in swings.json | Calibration then runs from saved runs, without re-posing or re-billing. |
+| 2026-12-17 | If vision would exceed --max-vision-reads, no read is sent and the run continues geometry-only, with the reason recorded | Same rule as the pose budget, without losing the run. |
 | 2026-12-17 | M3 built before the M0 and M2 reviews | Adam asked for M3. Metrics and the report are measurement only; no technique verdicts until M4's calibrated rubric. |
 | 2026-12-17 | Videos and the contact sheet are drawn with Pillow through ffmpeg pipes, not upstream's OpenCV drawing code; Pillow joins the core dependencies | One OpenCV build per environment (2026-11-05) and a core package without OpenCV. Upstream's look (skeleton, wrist trail, metrics panel) is kept. |
 | 2026-12-17 | Video frames are matched to poses by real time, never by position | A pose response can skip frames; positional matching would shift every later skeleton. |

@@ -6,9 +6,10 @@ review. This document is the proposal. `m0/` holds the M0 tools, which are
 ready to run once there is footage and a `VLMRUN_API_KEY`. `M0_NOTE.md` is the
 note M0 will produce, with its slots still empty.
 
-**Status (2026-12-17):** M1 to M3 are built (`swing/`, see README). M2's review
-items are in [M2_REVIEW.md](M2_REVIEW.md). M0 tooling is built and tested
-offline. The suite is 128 tests, including an end-to-end M0 run against a
+**Status (2026-12-17):** M1 to M4 are built (`swing/`, see README). M2's review
+items are in [M2_REVIEW.md](M2_REVIEW.md). AC-10 needs a coach's labels on 40
+held-out drives and has not been run. M0 tooling is built and tested
+offline. The suite is 154 tests, including an end-to-end M0 run against a
 fake gateway. M0 itself has **not** run: there is no
 footage, and this sandbox can't reach `vlm.run`. Nothing below is a measured
 result on real squash video.
@@ -73,8 +74,7 @@ squash/
 │   │   ├── vlmrun.py     ✓ ViTPose+ L via the gateway
 │   │   ├── mediapipe_local.py ✓ local stand-in
 │   │   ├── fake.py       ✓ synthetic poses for tests
-│   │   ├── vision.py       VisionBackend protocol (fixed-choice questions)              FR-16
-│   │   └── typesafe.py     System One reads, deadlift pattern
+
 │   ├── track.py          ✓ one-player lock by box continuity, re-locks recorded         FR-6
 │   ├── signal.py         ✓ gating, gap fill, real-time speed, contact rule              FR-7
 │   ├── detect.py         ✓ coarse candidates, non-swing rejection                       FR-4, FR-10
@@ -82,13 +82,16 @@ squash/
 │   ├── pipeline.py       ✓ coarse -> candidates -> merged full-rate windows -> events   FR-5
 │   ├── score.py          ✓ recall, precision, contact error against labels             AC-1..3
 │   ├── metrics.py        ✓ the v1 metric table and session summary, pure functions      FR-9
-│   ├── rubric.py           loads rubrics/*.yaml, returns verdict + evidence              FR-15
-│   ├── calibrate.py        labels → thresholds, agreement per check                     FR-17, AC-10
+│   ├── rubric.py         ✓ rubric loading, features, verdicts with evidence             FR-15, AC-11
+│   ├── vision.py         ✓ VisionBackend (TypeSafe, fake), cache, read budget           FR-16
+│   ├── assess.py         ✓ the assessment step and recurring-fault priorities
+│   ├── calibrate.py      ✓ labels → thresholds, held-out agreement per check            FR-17, AC-10
+│   ├── labelling.py      ✓ label.html for a coach, blind to the tool's verdicts          FR-17
 │   ├── store.py            SQLite per-swing history, keyed by setup (view, hand, stroke)
 │   ├── render.py         ✓ annotated video, swing clips, contact sheet (ffmpeg + Pillow)
 │   ├── report.py         ✓ report.html and overlay_curves.svg
 │   └── upstream/         ✓ env.py, pose.py, skeleton.py (trimmed)
-├── rubrics/squash_canada_drive_v1.yaml
+├── rubrics/squash_canada_drive_v1.json  ✓
 ├── m0/                     the M0 tools in this commit
 └── tests/                  synthetic keypoints with known angles/timings; no network   AC-8
 ```

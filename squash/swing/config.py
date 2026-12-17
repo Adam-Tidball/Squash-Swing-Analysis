@@ -196,6 +196,36 @@ TRAIL_S = 0.25
 # Contact sheet thumbnail height, px.
 THUMB_HEIGHT = 320
 
+# ── Technique assessment (M4: FR-15 to FR-17, AC-10, AC-11) ─────────────────
+RUBRIC = SQUASH_DIR / "rubrics" / "squash_canada_drive_v1.json"
+CALIBRATION_DIR = DATA_DIR / "calibration"   # one file per setup (view, hand, stroke)
+# Calibration only fits a check when the training labels hold at least this
+# many swings of each verdict: fewer, and a learned threshold is one or two
+# reps' accident. A starting point, not a statistical guarantee.
+CAL_MIN_PER_CLASS = 5
+# A check is shown as a verdict only with at least this many held-out
+# (unseen in fitting) labelled swings, excluding Can't assess, and at least
+# AC10_MIN_AGREEMENT agreement with them (RFP AC-10: 80% per reported check).
+CAL_MIN_HELDOUT = 10
+AC10_MIN_AGREEMENT = 0.80
+# AC-10's test set: coach labels on this many held-out drives.
+AC10_MIN_HELDOUT_DRIVES = 40
+# A vision answer is used only when the model gives its choice at least this
+# probability; otherwise Can't assess (RFP: low confidence never guesses).
+# Starting point; vision agreement is measured on held-out labels like geometry.
+VISION_MIN_CONFIDENCE = 0.6
+# The vision model: the one the deadlift demo settled on for fixed-choice
+# reads (m0/keyframe_probe uses it too). Unverified for squash until M0.
+VISION_MODEL = "google/gemma-4-26b-a4b-it"
+TYPESAFE_BASE_URL = "https://gateway.vlm.run/typesafe"
+# Report priorities (RFP: group by recurring faults, at most two). A fault
+# recurs when a calibrated check says Needs work on at least this many swings
+# and this share of the swings it assessed. Product choices, not technique
+# thresholds.
+PRIORITY_MAX = 2
+PRIORITY_MIN_SWINGS = 2
+PRIORITY_MIN_SHARE = 0.25
+
 # ── Scoring (AC-1 to AC-3) ───────────────────────────────────────────────────
 # A detection matches a labelled swing when contacts are this close; well
 # under MIN_SWING_GAP_S, so one detection cannot match two swings.

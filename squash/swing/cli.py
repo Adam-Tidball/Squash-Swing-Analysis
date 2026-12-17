@@ -24,10 +24,12 @@ import sys
 from dataclasses import asdict
 from pathlib import Path
 
-from . import backends, checks, pipeline, render, report
+from . import backends, calibrate, checks, labelling, pipeline, render, report, vision
+from .assess import Assessor
 from . import config as cfg
 from .events import load_overrides
 from .ingest import Capture, IngestError, coarse_renditions, open_source
+from .rubric import load_calibration, load_rubric
 from .run import new_run_dir, write_run
 from .score import load_labels
 from .score import score as score_clips
@@ -69,6 +71,9 @@ def _request(args, backend_kwargs: dict) -> dict:
         "contacts": None if args.contacts is None else str(args.contacts),
         "coarse_only": args.coarse_only,
         "render": not args.no_render,
+        "vision": args.vision,
+        "max_vision_reads": args.max_vision_reads,
+        "rubric": str(args.rubric),
     }
 
 
@@ -83,6 +88,8 @@ def _invalid_args(args) -> str | None:
         return f"--max-billed-frames must be 0 or more (got {args.max_billed_frames})"
     if args.contacts is not None and not args.contacts.is_file():
         return f"--contacts file not found: {args.contacts}"
+    if args.max_vision_reads is not None and args.max_vision_reads < 0:
+        return f"--max-vision-reads must be 0 or more (got {args.max_vision_reads})"
     return None
 
 
@@ -118,7 +125,21 @@ def cmd_analyze(args) -> int:
               f"{int(span * coarse_fps)} frames for the coarse pass.", file=sys.stderr)
         return REFUSED
     try:
+        rubric = load_rubric(args.rubric)
+        calibration = load_calibration(args.view, args.hand, args.stroke, rubric,
+                                       args.calibration_dir or cfg.CALIBRATION_DIR)
+    except (OSError, ValueError, KeyError) as exc:
+        print(f"refused: rubric or calibration unreadable: {exc}", file=sys.stderr)
+        return REFUSED
+    vision_backend = vision.make(args.vision)
+    if vision_backend is not None and vision_backend.billable and args.max_vision_reads is None:
+        print(f"refused: the {args.vision} vision backend bills per read; pass "
+              "--max-vision-reads (each swing needs up to 3).", file=sys.stderr)
+        return REFUSED
+    try:
         backend.check_ready()           # key, model: fail before any work
+        if vision_backend is not None:
+            vision_backend.check_ready()
     except Exception as exc:            # noqa: BLE001 (any setup failure ends here)
         print(f"failed: {exc}", file=sys.stderr)
         return FAILED
@@ -211,18 +232,35 @@ def cmd_analyze(args) -> int:
         status = "candidates_only"
 
     manual = load_overrides(args.contacts) if args.contacts else []
-    doc, curves = pipeline.finish(candidates, info, events, coarse=coarse, windows=windows,
-                                  overrides=manual, tracks=tracks, hand=args.hand)
+    assessor = Assessor(
+        rubric=rubric, calibration=calibration,
+        vision=None if vision_backend is None else vision.CachedVision(
+            vision_backend, vision.ReadBudget(args.max_vision_reads), cache_dir),
+        view=args.view, stroke=args.stroke, hand=args.hand,
+        evidence_dir=None if args.no_render else run_dir)
+    try:
+        doc, curves = pipeline.finish(candidates, info, events, coarse=coarse,
+                                      windows=windows, overrides=manual, tracks=tracks,
+                                      hand=args.hand, assessor=assessor)
+    except Exception as exc:            # noqa: BLE001 (assessment must not lose the swings)
+        print(f"assessment failed, swings kept without verdicts: {type(exc).__name__}: {exc}",
+              file=sys.stderr)
+        doc, curves = pipeline.finish(candidates, info, events, coarse=coarse,
+                                      windows=windows, overrides=manual, tracks=tracks,
+                                      hand=args.hand)
     (run_dir / "swings.json").write_text(json.dumps(doc, indent=2))
     _print_swings(doc)
     if doc["unused_overrides"]:
         print(f"note: {len(doc['unused_overrides'])} manual contact(s) matched no swing: "
               f"{doc['unused_overrides']}")
     fine_billed = budget.billed - track.billed
+    a_info = doc.get("assessment") or {}
     finish(status, code, items, track=track,
            extra={**extra, "swings": doc["counts"], "fine_billed_frames": fine_billed,
-                  "total_billed_frames": budget.billed})
+                  "total_billed_frames": budget.billed,
+                  "vision_reads": a_info.get("vision_reads", 0)})
     print(f"billed {budget.billed} frames in total ({fine_billed} in the fine pass)")
+    _print_assessment(a_info, calibration)
 
     # ── M3: videos, contact sheet, report ─────────────────────────────────────
     files: dict = {"clips": {}}
@@ -268,6 +306,26 @@ def _render(run_dir: Path, source, renditions, coarse, doc: dict, windows, track
     return files
 
 
+def _print_assessment(info: dict, calibration: dict | None) -> None:
+    if not info:
+        return
+    if calibration is None:
+        print(f"technique: no calibration for this setup, so every check is Can't assess "
+              f"(rubric {info['rubric']}; see swing label and swing calibrate)")
+    else:
+        shown = info.get("checks_shown") or []
+        print(f"technique: {len(shown)} check(s) calibrated and reliable: "
+              f"{', '.join(shown) or 'none'}")
+    if info.get("vision"):
+        print(f"vision: {info['vision_reads']} read(s) sent, {info['vision_cached']} from cache"
+              + (f"; {info['vision_error']}" if info.get("vision_error") else ""))
+    for p in info.get("priorities") or []:
+        best = (f"best rep #{p['best_rep']}" if p["best_rep"] is not None
+                else "no swing meets it yet")
+        print(f"  priority: {p['name']} needs work on {p['needs_work']} of {p['assessed']} "
+              f"swings (examples #{', #'.join(map(str, p['examples']))}; {best})")
+
+
 def _print_swings(doc: dict) -> None:
     for s in doc["swings"]:
         cand, ev = s["candidate"], s.get("events")
@@ -283,6 +341,60 @@ def _partial(exc: Exception, budget, runner) -> dict:
             "billed_before_stop": budget.billed,
             "chunks_done": [{**c.rendition.describe(), "cached": c.cached, "billed": c.billed}
                             for c in runner.done]}
+
+
+def cmd_label(args) -> int:
+    run_dir = Path(args.run_dir)
+    if not (run_dir / "swings.json").is_file():
+        print(f"refused: {run_dir / 'swings.json'} not found (run swing analyze first)",
+              file=sys.stderr)
+        return REFUSED
+    page_path, tmpl = labelling.write(run_dir, load_rubric(args.rubric))
+    print(f"open {page_path} in a browser, label the swings, and download labels.json")
+    print(f"(or fill in {tmpl} by hand)")
+    return DONE
+
+
+def cmd_calibrate(args) -> int:
+    rubric = load_rubric(args.rubric)
+    setup = {"view": args.view, "hand": args.hand, "stroke": args.stroke}
+    try:
+        train = [ex for run, labels in args.train
+                 for ex in calibrate.examples(Path(run), Path(labels), setup=setup, rubric=rubric)]
+        heldout = [ex for run, labels in (args.heldout or [])
+                   for ex in calibrate.examples(Path(run), Path(labels), setup=setup,
+                                                rubric=rubric)]
+    except (OSError, ValueError, KeyError) as exc:
+        print(f"refused: {exc}", file=sys.stderr)
+        return REFUSED
+    overlap = {(e.source, e.contact) for e in train} & {(e.source, e.contact) for e in heldout}
+    if overlap:
+        print(f"refused: {len(overlap)} swing(s) are in both the training and held-out labels; "
+              "held-out swings must be unseen in fitting (AC-10)", file=sys.stderr)
+        return REFUSED
+    cal = calibrate.calibrate(rubric, train, heldout, setup=setup)
+    path = calibrate.write(cal, rubric, args.calibration_dir or cfg.CALIBRATION_DIR)
+    print(f"{len(train)} training and {cal['heldout_swings']} held-out labelled swings matched")
+    for cid, entry in cal["checks"].items():
+        for source in ("geometry", "vision"):
+            e = entry.get(source)
+            if not e:
+                continue
+            if e.get("rule") is None and source == "geometry":
+                state = e["status"]
+            else:
+                n, agree = e.get("heldout_n", 0), e.get("heldout_agreement")
+                state = (f"{'RELIABLE' if e['reliable'] else 'not shown'}: "
+                         + (f"{agree:.0%} on {n} held-out" if agree is not None
+                            else "no held-out labels"))
+            print(f"  {cid:<22} {source:<8} {state}")
+    ac10 = cal["ac10"]
+    print(f"AC-10: {ac10['heldout_drives']} held-out drives (needs "
+          f"{ac10['min_heldout_drives']}), coach labels: {ac10['coach_labels']}, "
+          f"checks shown: {', '.join(ac10['checks_shown']) or 'none'} -> "
+          f"{'pass' if ac10['pass'] else 'not met'}")
+    print(f"wrote {path}")
+    return DONE
 
 
 def cmd_score(args) -> int:
@@ -354,11 +466,37 @@ def parser() -> argparse.ArgumentParser:
                    help="stop after finding candidates (no full-rate windows)")
     a.add_argument("--no-render", action="store_true",
                    help="skip the videos and contact sheet (report.html is still written)")
+    a.add_argument("--vision", choices=("none", "typesafe", "fake"), default="none",
+                   help="vision reads of the racket on key frames (FR-16; default none)")
+    a.add_argument("--max-vision-reads", type=int,
+                   help="stop before sending more vision reads than this (required for typesafe)")
+    a.add_argument("--rubric", type=Path, default=cfg.RUBRIC, help="the rubric file")
+    a.add_argument("--calibration-dir", type=Path,
+                   help=f"where calibrations are read (default {cfg.CALIBRATION_DIR})")
     a.add_argument("--output-dir", type=Path,
                    help=f"where run folders go (default {cfg.OUTPUT_DIR})")
     a.add_argument("--cache-dir", type=Path,
                    help=f"renditions and pose cache (default {cfg.CACHE_DIR})")
     a.set_defaults(func=cmd_analyze)
+
+    lb = sub.add_parser("label", help="write a page for labelling a run's swings (FR-17)")
+    lb.add_argument("run_dir", type=Path)
+    lb.add_argument("--rubric", type=Path, default=cfg.RUBRIC)
+    lb.set_defaults(func=cmd_label)
+
+    cb = sub.add_parser("calibrate", help="fit the rubric to a coach's labels; check AC-10")
+    for flag in ("--view", "--hand", "--stroke"):
+        cb.add_argument(flag, required=True,
+                        choices={"--view": ("side", "back"), "--hand": ("right", "left"),
+                                 "--stroke": ("forehand", "backhand")}[flag])
+    cb.add_argument("--train", nargs=2, action="append", required=True,
+                    metavar=("RUN_DIR", "LABELS"), help="labelled runs to fit on (repeatable)")
+    cb.add_argument("--heldout", nargs=2, action="append", metavar=("RUN_DIR", "LABELS"),
+                    help="labelled runs kept out of fitting, for AC-10 (repeatable)")
+    cb.add_argument("--rubric", type=Path, default=cfg.RUBRIC)
+    cb.add_argument("--calibration-dir", type=Path,
+                    help=f"where to write it (default {cfg.CALIBRATION_DIR})")
+    cb.set_defaults(func=cmd_calibrate)
 
     sc = sub.add_parser("score", help="score runs against hand labels (AC-1 to AC-3)")
     sc.add_argument("pairs", nargs="+", metavar="RUN_DIR LABELS",

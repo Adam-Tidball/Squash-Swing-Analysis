@@ -254,7 +254,7 @@ def test_report_says_what_is_not_assessed_and_escapes_names():
            "checks": [{"id": "frame_rate", "level": "warn", "message": "60 fps"}]}
     page = report.build(run=run, doc=doc_with(5), curves={}, files={"clips": {}})
     assert "<i onmouseover" not in page and "&lt;i onmouseover=x&gt;clip.MOV" in page
-    assert "Not assessed yet" in page and "No baseline yet" in page
+    assert "Not assessed" in page and "No baseline yet" in page
     assert "No swing stands out" in page
     assert "re-acquired 1 time" in page and "60 fps" in page
 
@@ -287,7 +287,7 @@ def test_analyze_writes_every_m3_output(clip, tmp_path, fake):
         assert (run / name).is_file(), name
     ET.parse(run / "overlay_curves.svg")                      # well-formed SVG
     doc = json.loads((run / "swings.json").read_text())
-    assert doc["contract"] == "swings-v2"
+    assert doc["contract"] == "swings-v3"
     m = doc["swings"][0]["metrics"]
     assert m["elbow_angle_at_contact"]["value"] is not None
     assert doc["session"]["swings_measured"] == 2
