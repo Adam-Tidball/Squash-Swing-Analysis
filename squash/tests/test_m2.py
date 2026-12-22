@@ -349,3 +349,28 @@ def test_score_command_reports_the_acceptance_criteria(drill_clip, tmp_path, fak
     result = json.loads(out.read_text())
     assert result["AC-1"]["pass"] and result["AC-2"]["pass"] and result["AC-3"]["pass"]
     assert "AC-3" in capsys.readouterr().out
+
+
+def test_a_hidden_wrist_jump_is_not_contact():
+    """A guessed wrist that snaps back is faster than the swing; it must not win."""
+    t = np.arange(0, 1.5, 1 / 240)
+    ft = fake_track(t, swings=(1.0,))
+    pt = track.player_track(ft)
+    clean, _, _ = signal.contact(pt.xy, None, t, hand="right")
+    xy, scores = pt.xy.copy(), np.ones(pt.xy.shape[:2])
+    hidden = (t > 0.80) & (t < 0.86)
+    xy[hidden, J["right_wrist"]] += 400.0
+    scores[hidden, J["right_wrist"]] = 0.1
+    fooled, _, _ = signal.contact(xy, None, t, hand="right")
+    fixed, _, _ = signal.contact(xy, scores, t, hand="right")
+    assert abs(t[fooled] - t[clean]) > 0.1
+    assert abs(t[fixed] - t[clean]) < 0.01
+
+
+def test_contact_still_works_when_every_wrist_score_is_low():
+    t = np.arange(0, 1.5, 1 / 240)
+    pt = track.player_track(fake_track(t, swings=(1.0,)))
+    low = np.full(pt.xy.shape[:2], 0.2)
+    a, _, _ = signal.contact(pt.xy, None, t, hand="right")
+    b, _, _ = signal.contact(pt.xy, low, t, hand="right")
+    assert a == b

@@ -163,7 +163,10 @@ Vision: `--vision typesafe` asks TypeSafe System One on the VLM Run Gateway
 geometry only.
 
 Swing finding has been tested on online clips, not yet on 240 fps footage:
-[results and known faults](findings/2026-12-22-online-footage.md).
+[results and known faults](findings/2026-12-22-online-footage.md). Contact time
+was checked on online slow-motion clips and
+[runs early](findings/2026-12-22-slow-motion-contact.md), so elbow angle and
+contact point need a hand-marked contact (`--contacts`).
 
 ## Score against labels (AC-1 to AC-3)
 

@@ -176,6 +176,12 @@ END_REL_SPEED = 0.2
 # probably asymmetric, so the narrower span is the safer start. Both the
 # fitted and the argmax contact are recorded for AC-3 to decide. 0 = no fit.
 PEAK_FIT_S = 0.04
+# Contact is searched only among frames whose hitting wrist scores at least this
+# (all frames, when none does or the backend gives no scores). A hidden wrist's
+# guessed position jumps, and the jump beats the real swing: on online slow-motion
+# clips that put contact 85 ms early. Even so, the wrist is fastest shortly
+# before the hit (see findings/2026-12-22-slow-motion-contact.md).
+CONTACT_MIN_SCORE = 0.5
 # A manual contact (override file) replaces the detected one within this.
 OVERRIDE_TOLERANCE_S = 0.3
 # Overlapping windows are merged into one request while the union stays

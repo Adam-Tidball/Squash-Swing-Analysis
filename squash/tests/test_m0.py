@@ -77,7 +77,9 @@ def test_low_score_jump_does_not_become_the_peak():
     xy[150:160, kq.J["right_wrist"]] = (900, 100)    # lost joint snapped elsewhere for 10 frames
     scores = np.ones((n, 17))
     scores[150:160, kq.J["right_wrist"]] = 0.01
-    assert kq.analyze(xy, scores, fps=fps, hand="right")["peak"]["frame"] in range(148, 162)
+    # Without scores there is nothing to tell the jump by; with them it never wins.
+    assert kq.analyze(xy, None, fps=fps, hand="right")["peak"]["frame"] in range(148, 162)
+    assert abs(kq.analyze(xy, scores, fps=fps, hand="right")["peak"]["frame"] - 60) <= 1
     gated = kq.analyze(xy, scores, fps=fps, hand="right", min_score=0.5)
     assert abs(gated["peak"]["frame"] - 60) <= 1
 
