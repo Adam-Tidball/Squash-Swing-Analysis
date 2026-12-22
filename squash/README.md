@@ -162,6 +162,9 @@ Vision: `--vision typesafe` asks TypeSafe System One on the VLM Run Gateway
 "squash-swing[m0]"` for its SDK. `--vision none` (the default) runs
 geometry only.
 
+Swing finding has been tested on online clips, not yet on 240 fps footage:
+[results and known faults](findings/2026-12-22-online-footage.md).
+
 ## Score against labels (AC-1 to AC-3)
 
 Label each test clip's contacts in a small JSON file, in real seconds or frames:

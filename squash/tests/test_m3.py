@@ -283,7 +283,7 @@ def test_analyze_writes_every_m3_output(clip, tmp_path, fake):
     assert analyze(clip, tmp_path) == cli.DONE
     run = latest(tmp_path)
     for name in ("report.html", "contact_sheet.png", "overlay_curves.svg",
-                 "drill240_annotated.mp4", "swings/01.mp4", "swings/02.mp4"):
+                 "drill240_annotated.mp4", "swings/01.mp4", "swings/03.mp4"):  # 02 is the arm return
         assert (run / name).is_file(), name
     ET.parse(run / "overlay_curves.svg")                      # well-formed SVG
     doc = json.loads((run / "swings.json").read_text())

@@ -121,6 +121,30 @@ def point_speed(pts: np.ndarray, t: np.ndarray, unit: float, *,
     return speed
 
 
+def net_speed(pts: np.ndarray, t: np.ndarray, unit: float, *, span_s: float) -> np.ndarray:
+    """Net displacement over a centred ``span_s`` window, in torso lengths per second.
+
+    Unlike ``point_speed``, a joint that jumps away and back scores almost
+    nothing, while an arm sweeping one way scores fully. That is what makes it
+    usable for finding swings on real footage, where a blurred or hidden wrist
+    jumps for a frame or two. It is not a contact clock: the window is far
+    wider than a hit. Unseen frames are interpolated.
+    """
+    seen = np.isfinite(pts[:, 0]) & np.isfinite(pts[:, 1])
+    if seen.sum() < 2 or t.size < 3:
+        return np.full(t.size, np.nan)
+    lo, hi = t - span_s / 2, t + span_s / 2
+    k = smoothing_samples(float(np.median(np.diff(t))), cfg.NET_MEDIAN_S)
+    ends = []
+    for axis in (0, 1):
+        x = _fill(pts[:, axis] / unit, t)
+        if k >= 3 and x.size >= k:                  # median only: drops one-frame jumps
+            p = np.pad(x, k // 2, mode="edge")
+            x = np.median(np.lib.stride_tricks.sliding_window_view(p, k), axis=1)
+        ends.append(np.interp(hi, t, x) - np.interp(lo, t, x))
+    return np.hypot(*ends) / span_s
+
+
 def wrist_speed(xy: np.ndarray, t: np.ndarray, hand: str, unit: float, *,
                 max_fill_s: float | None = None) -> np.ndarray:
     """Hitting-wrist speed in torso lengths per real second (NaN where unseen)."""

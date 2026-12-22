@@ -6,6 +6,8 @@ first. Anything that changes cost or scope is an open question in
 
 | Date | Decision | Reason |
 |---|---|---|
+| 2026-12-22 | Swings are found from the wrist's net speed relative to the hips over 0.3 s; the bar is 0.65x the session's median peak; the arm's return is rejected | Adam asked to test and improve on online footage. On 9 fresh clips, swings found went from 8/15 to 13/15 and correct detections from 44% to 52%. See findings/2026-12-22-online-footage.md. |
+| 2026-12-22 | Online clips stay out of the repo; only their ids and hand marks are kept | The footage belongs to its uploaders. |
 | 2026-12-17 | M4 built before the M0 and M2 reviews | Adam asked for M4. With no coach labels yet, every check is Can't assess until calibrated; the machinery is built and tested on synthetic labels. |
 | 2026-12-17 | The rubric file holds standards and what to measure, never numbers; loading refuses a threshold in it | RFP: the agent must not invent thresholds; the source's standards are qualitative. |
 | 2026-12-17 | Threshold rules learn their direction from the labels, per setup (view, hand, stroke) | Which way is "good" depends on the camera: apparent shoulder width means "sideways" in opposite directions from the side and from behind. |
