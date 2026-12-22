@@ -109,13 +109,20 @@ MAX_FILL_S = 0.1
 SMOOTH_S = 3 / 240
 
 # ── Candidate swings, coarse pass (FR-4) ─────────────────────────────────────
-# Starting points for AC-1/AC-2 to calibrate on labelled clips. A candidate
-# is a hitting-wrist speed peak at least CANDIDATE_REL_PEAK of the session's
-# reference peak (the 90th percentile of all speed peaks: in a drill clip
-# most large peaks are drives) and at least CANDIDATE_MIN_SPEED, the floor
-# for clips with few swings.
-CANDIDATE_REL_PEAK = 0.5
-CANDIDATE_MIN_SPEED = 3.0      # torso lengths/s; walking arm swing is ~1-2
+# Set on hand-marked online clips (findings/2026-12-22-online-footage.md); to
+# recheck on the player's own 240 fps footage. A candidate is a peak in net
+# wrist speed at least CANDIDATE_REL_PEAK of the session's reference (the
+# median peak: in a drill clip most large peaks are drives) and at least
+# CANDIDATE_MIN_SPEED, the floor for clips with few swings.
+CANDIDATE_REL_PEAK = 0.65
+CANDIDATE_MIN_SPEED = 2.8      # torso lengths/s, net over CANDIDATE_SPAN_S
+# Wrist speed for finding swings is the net movement relative to the hips over
+# this span.
+CANDIDATE_SPAN_S = 0.3
+# A shorter span that times the peak and tells a hit from the arm returning.
+QUICK_SPAN_S = 0.1
+# Median filter before it, which drops one- and two-frame tracking jumps.
+NET_MEDIAN_S = 0.1
 # Two peaks closer than this are one swing (the backswing peak is the
 # slower one). Drives in a solo drill come 1.5-3 s apart.
 MIN_SWING_GAP_S = 0.8
@@ -124,18 +131,34 @@ FEATURE_SPAN_S = 0.3
 
 # ── Non-swing rules (FR-10) ──────────────────────────────────────────────────
 # Each rejection is recorded with its rule; none is a technique judgement.
-# Walking: the hips move almost as fast as the wrist.
-WALK_HIP_RATIO = 0.6
+# Walking: the hips move faster than the wrist moves relative to them. Real
+# drives hit on the run reached 0.8 (1.2 in one clip) on online footage.
+WALK_HIP_RATIO = 1.25
+# Arm return: a candidate this soon after a swing, whose fastest movement over
+# QUICK_SPAN_S is under this share of that swing's. Real back-to-back swings
+# in online footage were 0.47 or more; the synthetic arm return is about 0.3.
+RETURN_WITHIN_S = 1.5
+RETURN_REL_SPEED = 0.45
 # Ball pickup: around the peak, the wrist comes within this many torso lengths
-# of ankle height. Drives meet the ball around knee height (Squash Canada).
+# of ankle height, for longer than a one-frame tracking error. Drives meet the ball around knee height (Squash Canada).
 PICKUP_FLOOR_MARGIN = 0.25
+ANKLE_MIN_SCORE = 0.5          # below this an ankle is a guess, not a floor height
 # Too small a movement to be a swing: wrist path length over the feature span.
 MIN_WRIST_TRAVEL = 1.0         # torso lengths
+# Bouncing the ball on the racket moves the wrist up and down. A drive sweeps it
+# sideways in the picture, by 0.45 torso lengths or more in the online clips.
+MIN_SIDEWAYS = 0.4             # torso lengths, relative to the hips
+# Reject a candidate with no sharp sound this close to it. The rise is in
+# log10 power (swing.sound). No real swing in the marked clips was under 0.4,
+# but some came close, so this only catches silence. Skipped when the clip has
+# no sound as sharp as SOUND_USABLE_RISE, or isn't in real time.
+SOUND_WITHIN_S = 0.15
+SOUND_MIN_RISE = 0.4
+SOUND_USABLE_RISE = 1.0
 # Flag (not reject) a candidate whose wrist is seen in less than this share
 # of the feature span: the peak may be a tracking jump.
 MIN_SEEN_SHARE = 0.6
-# Shadow swings cannot be told apart from real ones without ball or audio;
-# they pass as swings. Audio onset is PROPOSAL's recommendation for this.
+# Shadow swings are rejected only when the clip's sound is usable and quiet.
 
 # ── Events, fine pass (FR-8) ─────────────────────────────────────────────────
 # Contact is searched this far either side of the coarse peak: more than

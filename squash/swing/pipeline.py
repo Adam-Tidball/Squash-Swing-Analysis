@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from . import config as cfg
 from .assess import Assessor, assess_all, priorities
 from .backends.base import CachedPose, PoseTrack, join
-from .detect import ACCEPTED, REJECTED, UNCERTAIN, Candidate, find_candidates
+from .detect import ACCEPTED, REJECTED, UNCERTAIN, Candidate, find_candidates, reject_silent
 from .events import SwingEvents, apply_overrides, label_events
 from .metrics import aligned_speed, aligned_wrist, session_summary, swing_metrics
 from .ingest import Rendition, Source, make_rendition
@@ -35,11 +35,17 @@ class Window:
     posed: PoseTrack | None = None   # filled once the window is posed
 
 
-def detect(track: PoseTrack, *, hand: str, min_score: float | None
-           ) -> tuple[PlayerTrack, list[Candidate], dict]:
-    """Coarse pass to candidates. Returns ``(player track, candidates, info)``."""
+def detect(track: PoseTrack, *, hand: str, min_score: float | None,
+           sound: tuple | None = None) -> tuple[PlayerTrack, list[Candidate], dict]:
+    """Coarse pass to candidates. Returns ``(player track, candidates, info)``.
+
+    ``sound`` is the clip's onset strength in real seconds (``swing.sound``), if usable.
+    """
     coarse = player_track(track)
     candidates, info = find_candidates(coarse, hand=hand, min_score=min_score)
+    if sound is not None:
+        reject_silent(candidates, sound)
+    info["sound_checked"] = sound is not None
     return coarse, candidates, info
 
 
