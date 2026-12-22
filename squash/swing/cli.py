@@ -24,7 +24,7 @@ import sys
 from dataclasses import asdict
 from pathlib import Path
 
-from . import backends, calibrate, checks, labelling, pipeline, render, report, vision
+from . import backends, calibrate, checks, labelling, pipeline, render, report, sound, vision
 from .assess import Assessor
 from . import config as cfg
 from .events import load_overrides
@@ -199,8 +199,12 @@ def cmd_analyze(args) -> int:
     # ── M2: candidates, fine windows, events ──────────────────────────────────
     items = pre + post
     try:
+        # Retimed clips are skipped: their sound may not follow the picture.
+        heard = sound.load(source.path) if source.scale == 1.0 else None
+        print("sound: " + ("checking swings against it" if heard is not None
+                           else "not usable in this clip, so swings are not checked against it"))
         coarse, candidates, info = pipeline.detect(track, hand=args.hand,
-                                                   min_score=args.min_score)
+                                                   min_score=args.min_score, sound=heard)
     except SignalError as exc:
         print(f"no swings: {exc}", file=sys.stderr)
         return finish("no_swings", REFUSED, items, track=track, extra={"error": str(exc)})

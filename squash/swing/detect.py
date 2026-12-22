@@ -20,6 +20,7 @@ import numpy as np
 
 from . import config as cfg
 from .signal import contact, gate, midpoint, net_speed, seen_share, smoothing_samples, torso_length
+from .sound import loudest_near
 from .track import PlayerTrack
 from .upstream.skeleton import INDEX as J
 
@@ -119,6 +120,19 @@ def reject_arm_returns(found: list[Candidate], t: np.ndarray, quick: np.ndarray)
         swing = cand
 
 
+def reject_silent(found: list[Candidate], sound: tuple[np.ndarray, np.ndarray]) -> None:
+    """Reject candidates with nothing sharp to be heard near them, in place."""
+    for cand in found:
+        if cand.status == REJECTED:
+            continue
+        rise = loudest_near(sound, cand.time, cfg.SOUND_WITHIN_S)
+        cand.features["sound_rise"] = None if rise is None else round(rise, 3)
+        if rise is not None and rise < cfg.SOUND_MIN_RISE:
+            cand.status = REJECTED
+            cand.reasons.append(f"silent: no hit heard within {cfg.SOUND_WITHIN_S:g} s "
+                                f"({rise:.2f}, limit {cfg.SOUND_MIN_RISE:g})")
+
+
 def ankle_height(xy: np.ndarray, scores: np.ndarray | None) -> np.ndarray:
     """Mean image y of the ankles per frame; NaN where neither is really seen.
 
@@ -175,6 +189,13 @@ def classify(cand: Candidate, pt: PlayerTrack, xy: np.ndarray, unit: float, *,
     if travel < cfg.MIN_WRIST_TRAVEL:
         cand.reasons.append(f"too small: wrist travelled {travel:.2f} torso lengths "
                             f"(limit {cfg.MIN_WRIST_TRAVEL:g})")
+    rel = (wrist - hips)[span, 0]
+    rel = rel[np.isfinite(rel)]
+    sideways = float(np.ptp(rel) / unit) if rel.size else float("nan")
+    cand.features["sideways"] = None if np.isnan(sideways) else round(sideways, 3)
+    if sideways < cfg.MIN_SIDEWAYS:
+        cand.reasons.append(f"up and down: wrist moved {sideways:.2f} torso lengths sideways "
+                            f"(limit {cfg.MIN_SIDEWAYS:g})")
     if cand.reasons:
         cand.status = REJECTED
     elif seen < cfg.MIN_SEEN_SHARE:
