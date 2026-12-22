@@ -113,8 +113,14 @@ def load_overrides(path: Path) -> list[float]:
 
     Either ``{"contacts": [12.345, ...]}`` or ``{"contacts": [{"time": 12.345}]}``;
     frame numbers work with a top-level ``"fps"``: ``[{"frame": 2963}]``.
+    A ``labels.json`` from the labelling page works too: its marked hits are used.
     """
     blob = json.loads(Path(path).read_text())
+    if "contacts" not in blob and "swings" in blob:
+        hits = [float(s["hit"]) for s in blob["swings"] if s.get("hit") is not None]
+        if not hits:
+            raise ValueError(f"{path}: no swing has its hit marked")
+        return sorted(hits)
     fps = blob.get("fps")
     out = []
     for item in blob.get("contacts", []):

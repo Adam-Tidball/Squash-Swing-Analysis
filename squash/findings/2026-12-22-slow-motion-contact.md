@@ -52,11 +52,13 @@ Same four clips, measured at the tool's contact and at the true one:
 |---|---|
 | Front knee angle | 1 to 3 degrees |
 | Trunk lean | 0 to 3 degrees |
+| Stride length | 0.01 to 0.31 torso lengths |
 | Elbow angle | 12 to 81 degrees |
 | Contact point, relative to the hips | 0.2 to 1.6 torso lengths |
 
 So knee angle and trunk lean can be used now. Elbow angle and contact point
-need the contact frame marked by hand (`--contacts`). At the true contact, the
+need the contact frame marked by hand, which the labelling page can do. Stride
+moved a lot in one of the four clips, so treat it with care. At the true contact, the
 drawn skeleton sits on the player's arm in all four clips.
 
 ## Sound as a contact clock

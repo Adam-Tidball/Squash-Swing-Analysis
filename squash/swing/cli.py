@@ -88,6 +88,11 @@ def _invalid_args(args) -> str | None:
         return f"--max-billed-frames must be 0 or more (got {args.max_billed_frames})"
     if args.contacts is not None and not args.contacts.is_file():
         return f"--contacts file not found: {args.contacts}"
+    if args.contacts is not None:
+        try:
+            load_overrides(args.contacts)       # before any pose work
+        except (ValueError, KeyError, TypeError) as exc:
+            return f"--contacts file unreadable: {exc}"
     if args.max_vision_reads is not None and args.max_vision_reads < 0:
         return f"--max-vision-reads must be 0 or more (got {args.max_vision_reads})"
     return None
@@ -356,6 +361,8 @@ def cmd_label(args) -> int:
     page_path, tmpl = labelling.write(run_dir, load_rubric(args.rubric))
     print(f"open {page_path} in a browser, label the swings, and download labels.json")
     print(f"(or fill in {tmpl} by hand)")
+    print("if you mark any hits, run the same swing analyze command again with "
+          "--contacts labels.json before calibrating")
     return DONE
 
 

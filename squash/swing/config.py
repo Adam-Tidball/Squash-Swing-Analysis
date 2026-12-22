@@ -184,6 +184,9 @@ PEAK_FIT_S = 0.04
 CONTACT_MIN_SCORE = 0.5
 # A manual contact (override file) replaces the detected one within this.
 OVERRIDE_TOLERANCE_S = 0.3
+# A hand-marked hit counts as measured only if the run's contact is this close:
+# under one frame at 240 fps.
+HIT_MATCH_S = 0.004
 # Overlapping windows are merged into one request while the union stays
 # within CHUNK_FRAMES, so no frame is billed twice.
 

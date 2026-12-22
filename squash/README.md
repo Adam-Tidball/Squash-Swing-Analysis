@@ -66,7 +66,7 @@ swing analyze clip.MOV --stroke forehand --view side --hand right \
   model returns scores; MediaPipe does).
 - `--contacts contacts.json` replaces detected contacts with manual ones
   within 0.3 s (FR-8): `{"contacts": [12.345, {"time": 15.2}, {"frame": 4100}]}`,
-  with a top-level `"fps"` for frames.
+  with a top-level `"fps"` for frames. A `labels.json` with marked hits works too.
 - `--coarse-only` stops after the candidates, before any full-rate window.
 - `--no-render` skips the videos and contact sheet; `report.html` is still
   written. A rendering failure is reported and never loses the run.
@@ -89,6 +89,7 @@ Each run writes `squash/data/output/<stamp>_<clip>/`:
 | `evidence/NN_<frame>.jpg` | each swing's backswing-top, contact and finish frames, cropped to the player: the evidence behind its verdicts |
 | `<clip>_annotated.mp4` | the coarse pass at real speed with the player's skeleton, the hitting-wrist trail, swing markers and a metrics panel |
 | `swings/NN.mp4` | each swing's full-rate window, slowed to 30 fps (8x for a 240 fps clip), contact marked |
+| `swings/NN_label.mp4` | the same frames with nothing drawn on them, for the labelling page |
 | `contact_sheet.png` | every swing's contact frame, cropped to the player |
 | `overlay_curves.svg` | wrist speed and wrist path around contact, every swing overlaid |
 
@@ -131,7 +132,12 @@ swing analyze fh1.MOV --stroke forehand --view side --hand right --backend vlmru
     --max-billed-frames 30000                    # add --vision typesafe --max-vision-reads 120
 swing label squash/data/output/<run>             # writes label.html into the run folder
 # the coach opens label.html, watches each clip, picks a verdict per check,
-# ticks good reps, and downloads labels.json
+# ticks good reps, steps to the frame where the ball is hit and marks it,
+# and downloads labels.json
+
+# if any hits were marked, measure again at those frames (poses come from the cache)
+swing analyze fh1.MOV --stroke forehand --view side --hand right --backend vlmrun \
+    --max-billed-frames 30000 --contacts labels.json     # calibrate on this new run folder
 
 swing calibrate --view side --hand right --stroke forehand \
     --train squash/data/output/<run1> run1-labels.json \
@@ -140,6 +146,12 @@ swing calibrate --view side --hand right --stroke forehand \
 
 swing analyze fh2.MOV --stroke forehand --view side --hand right ...   # now gives verdicts
 ```
+
+Marking the hit matters: the tool's own guess runs 12-45 ms early, which moves
+the elbow and contact-point measurements a lot. Marked and guessed hits never
+mix. A check learned from marked hits is Can't assess on a swing whose hit
+isn't marked, and `swing calibrate` refuses a run that wasn't measured at the
+marked frames.
 
 `swing calibrate` fits each geometry check on the training labels. A
 `threshold` check learns its cut point and which side is "meets"; a `band`
@@ -166,7 +178,7 @@ Swing finding has been tested on online clips, not yet on 240 fps footage:
 [results and known faults](findings/2026-12-22-online-footage.md). Contact time
 was checked on online slow-motion clips and
 [runs early](findings/2026-12-22-slow-motion-contact.md), so elbow angle and
-contact point need a hand-marked contact (`--contacts`).
+contact point need the hit marked on the labelling page.
 
 ## Score against labels (AC-1 to AC-3)
 

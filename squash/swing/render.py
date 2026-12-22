@@ -13,6 +13,7 @@ poses and events already computed; nothing here measures anything.
 
 from __future__ import annotations
 
+import json
 import subprocess
 from collections.abc import Iterator
 from pathlib import Path
@@ -78,14 +79,15 @@ def frames(path: Path) -> Iterator[np.ndarray]:
 class Writer:
     """An H.264 encoder fed RGB frames. Odd sizes are padded to even."""
 
-    def __init__(self, path: Path, width: int, height: int, fps: float):
+    def __init__(self, path: Path, width: int, height: int, fps: float,
+                 keyframe_every: int | None = None):
         path.parent.mkdir(parents=True, exist_ok=True)
         self.size = (width, height)
         self.proc = subprocess.Popen(
             ["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
              "-s", f"{width}x{height}", "-r", f"{fps:g}", "-i", "-",
              "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-c:v", "libx264", "-preset", "fast",
-             "-crf", "20", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(path)],
+             "-crf", "20", *(["-g", str(keyframe_every)] if keyframe_every else []), "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(path)],
             stdin=subprocess.PIPE, stderr=subprocess.PIPE)
 
     def write(self, img: Image.Image) -> None:
@@ -230,7 +232,11 @@ def annotated_video(renditions: list[Rendition], pt: PlayerTrack, swings: list[d
 
 def swing_clip(rendition: Rendition, pt: PlayerTrack, ev: SwingEvents | dict, out: Path, *,
                swing_id: int, hand: str, metrics: dict | None) -> int:
-    """One swing's full-rate frames, slowed, with the contact frame marked."""
+    """One swing's full-rate frames, slowed, with the contact frame marked.
+
+    Also writes ``NN_label.mp4``, the same frames with nothing drawn on them, for
+    marking the hit by eye, and ``NN_label.json`` with each frame's real time.
+    """
     e = ev if isinstance(ev, dict) else ev.as_dict()
     lo = (e["start"] if e.get("start") is not None else e["contact"] - 0.5) - 0.2
     hi = (e["end"] if e.get("end") is not None else e["contact"] + 0.4) + 0.2
@@ -238,7 +244,8 @@ def swing_clip(rendition: Rendition, pt: PlayerTrack, ev: SwingEvents | dict, ou
     size = max(14, pt.height // 40)
     rt = rendition.real_times
     real_fps = 1 / float(np.median(np.diff(rt))) if rendition.n_frames > 1 else 0
-    writer = None
+    writer = plain = None
+    times: list[float] = []
     n = 0
     for j, frame in enumerate(frames(rendition.path)):
         if j >= rendition.n_frames:
@@ -247,6 +254,12 @@ def swing_clip(rendition: Rendition, pt: PlayerTrack, ev: SwingEvents | dict, ou
         if t < lo or t > hi:
             continue
         img = Image.fromarray(frame)
+        if plain is None:
+            # Frequent keyframes, so a browser can step through it frame by frame.
+            plain = Writer(out.with_name(f"{out.stem}_label.mp4"), img.width, img.height,
+                           cfg.CLIP_PLAYBACK_FPS, keyframe_every=6)
+        plain.write(img)
+        times.append(round(t, 5))
         d = ImageDraw.Draw(img)
         trail = (pt.times >= t - cfg.TRAIL_S) & (pt.times <= t)
         draw_trail(d, pt.xy[trail, J[f"{hand}_wrist"]])
@@ -271,6 +284,9 @@ def swing_clip(rendition: Rendition, pt: PlayerTrack, ev: SwingEvents | dict, ou
         n += 1
     if writer is not None:
         writer.close()
+        plain.close()
+        out.with_name(f"{out.stem}_label.json").write_text(
+            json.dumps({"fps": cfg.CLIP_PLAYBACK_FPS, "times": times}))
     return n
 
 

@@ -202,6 +202,11 @@ def f_wrist_above_shoulder_at_finish(pt, ev, hand, unit):
     return v, c, "finish", t
 
 
+# How the contact frame a feature was measured at was found. The estimate runs
+# 12-45 ms early, enough to move the elbow by tens of degrees, so values from the
+# two must never be compared (see findings/2026-12-22-slow-motion-contact.md).
+MARKED, ESTIMATED = "marked", "estimated"
+
 FEATURES = {
     "wrist_above_shoulder_at_backswing": f_wrist_above_shoulder_at_backswing,
     "shoulder_width_at_contact": f_shoulder_width_at_contact,
@@ -228,6 +233,9 @@ def features(pt: PlayerTrack, ev: SwingEvents, *, hand: str) -> dict[str, dict]:
         out[name] = {"value": None if value is None else round(float(value), 4),
                      "confidence": round(float(conf), 3), "frame": frame,
                      "time": None if t is None else round(float(t), 5)}
+        if frame == "contact":
+            out[name]["contact_basis"] = (MARKED if ev.contact_source == "manual"
+                                          else ESTIMATED)
     return out
 
 
@@ -268,6 +276,20 @@ def _gate(source: str, cal: dict | None) -> str | None:
     return None
 
 
+def _basis_mismatch(feature: dict, cal: dict | None) -> str | None:
+    """Why a contact-frame value can't be held against its calibration, if it can't."""
+    basis = feature.get("contact_basis")
+    if basis is None or not cal:
+        return None
+    learned = cal.get("contact_basis", ESTIMATED)
+    if learned == basis:
+        return None
+    if learned == MARKED:
+        return ("learned from hand-marked hits, and this swing's hit is estimated; mark it "
+                "on the labelling page and analyze again with --contacts")
+    return "learned from estimated hits, and this swing's hit is marked by hand"
+
+
 def assess(rubric: Rubric, feats: dict, vision: dict, calibration: dict | None, *,
            evidence_images: dict | None = None) -> dict[str, dict]:
     """Verdict, evidence and rule for every check of one swing (AC-11)."""
@@ -301,6 +323,8 @@ def assess(rubric: Rubric, feats: dict, vision: dict, calibration: dict | None, 
             elif (f.get("confidence") or 0) < cfg.METRIC_MIN_CONFIDENCE:
                 reasons.append(f"{g['feature']} low confidence ({f['confidence']:.2f})")
             elif (why := _gate("geometry", gcal)) is not None:
+                reasons.append(why)
+            elif (why := _basis_mismatch(f, gcal)) is not None:
                 reasons.append(why)
             else:
                 verdicts["geometry"] = geometry_verdict(f["value"], gcal)
