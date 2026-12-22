@@ -31,5 +31,14 @@
   {"clip": "SbAuxfDgFgY_000016_000026", "group": "fresh", "swings": [], "unclear": []},
   {"clip": "b39hqdpOn7k_000056_000066", "group": "fresh", "swings": [], "unclear": []},
   {"clip": "9FK7tjzBKio_000002_000012", "group": "fresh", "swings": [], "unclear": []},
-  {"clip": "eQAlRutMAOw_000077_000087", "group": "soft", "swings": [{"contact": 0.15}, {"contact": 1.45}, {"contact": 2.25}, {"contact": 3.8}, {"contact": 5.4}, {"contact": 7.45}], "unclear": []}
+  {"clip": "eQAlRutMAOw_000077_000087", "group": "soft", "swings": [{"contact": 0.15}, {"contact": 1.45}, {"contact": 2.25}, {"contact": 3.8}, {"contact": 5.4}, {"contact": 7.45}], "unclear": []},
+  {"clip": "ES0vBzuRN8s_000330_000340", "group": "blind", "swings": [{"contact": 0.7}, {"contact": 1.55}, {"contact": 2.55}, {"contact": 3.5}, {"contact": 4.55}, {"contact": 5.55}, {"contact": 6.65}, {"contact": 7.6}, {"contact": 8.65}, {"contact": 9.65}], "unclear": []},
+  {"clip": "0e2wsTr__rQ_000182_000192", "group": "blind", "swings": [{"contact": 1.65}, {"contact": 3.2}, {"contact": 4.6}, {"contact": 6.3}, {"contact": 7.85}, {"contact": 9.55}], "unclear": [[0, 0.4]]},
+  {"clip": "dt9d70BGio4_000022_000032", "group": "blind", "swings": [{"contact": 5.1}, {"contact": 6.35}], "unclear": []},
+  {"clip": "5LhHdGH-MmU_000033_000043", "group": "blind", "swings": [{"contact": 1.8}, {"contact": 3.8}, {"contact": 5.8}, {"contact": 7.8}], "unclear": []},
+  {"clip": "ocG0HPy1UGE_000025_000035", "group": "blind", "swings": [{"contact": 0.55}, {"contact": 1.75}], "unclear": [[2.8, 3.6]]},
+  {"clip": "f7n4rcQe7Z4_000006_000016", "group": "blind", "swings": [{"contact": 1.5}, {"contact": 3.4}, {"contact": 4.65}, {"contact": 6.5}, {"contact": 7.9}, {"contact": 9.25}], "unclear": []},
+  {"clip": "G4Min0eQekA_000036_000046", "group": "blind", "swings": [{"contact": 1.2}, {"contact": 4.0}], "unclear": []},
+  {"clip": "2RXs_y_aVzQ_000001_000011", "group": "blind", "swings": [{"contact": 6.3}], "unclear": []},
+  {"clip": "k5Nk8jevOnY_000011_000021", "group": "blind", "swings": [{"contact": 1.4}, {"contact": 8.95}], "unclear": [[2.2, 3.3]]}
 ]}

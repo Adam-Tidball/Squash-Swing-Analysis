@@ -1,8 +1,10 @@
-"""Sharp sounds in a clip, to check a swing against (a hit is never silent).
+"""Sharp sounds in a clip, to check a swing against (a hit is rarely silent).
 
 A racket-ball impact is a sudden rise across the 1-7.5 kHz band. That alone
 can't pick out swings: walls, bounces and shoes make the same kind of sound.
 What it can do is rule a movement out, when nothing sharp was heard near it.
+Steady background hiss already scores about as high as the limit, so in a noisy
+recording the rule does nothing rather than reject real swings.
 """
 
 from __future__ import annotations

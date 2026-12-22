@@ -16,22 +16,31 @@ Pose: MediaPipe heavy, local. Every clip was run as right-handed.
 
 Coarse detection, accepted swings only, matched within 0.3 s:
 
-| Clips | | Found | Correct detections |
+| Clips | Version | Found | Correct detections |
 |---|---|---|---|
-| First 14 (used for tuning) | before | 41/60 (68%) | 41/61 (67%) |
-| | after | 48/60 (80%) | 48/60 (80%) |
-| Fresh 9 with swings, marked before scoring | before | 8/15 (53%) | 8/18 (44%) |
-| | after | 13/15 (87%) | 13/25 (52%) |
+| **Third set: 9 clips, marked after the rules were fixed** | original | 22/35 (63%) | 22/30 (73%) |
+| | first rework | 31/35 (89%) | 31/36 (86%) |
+| | now | **31/35 (89%)** | **31/33 (94%)** |
+| Second set: 9 clips, since used for tuning | original | 8/15 (53%) | 8/18 (44%) |
+| | first rework | 13/15 (87%) | 13/25 (52%) |
+| | now | 12/15 (80%) | 12/14 (86%) |
+| First set: 14 clips, used for tuning | original | 41/60 (68%) | 41/61 (67%) |
+| | first rework | 48/60 (80%) | 48/60 (80%) |
+| | now | 46/60 (77%) | 46/57 (81%) |
 
-The target is 90% for both. The fresh set is the honest number, and it is
-small. Four fresh clips with no swing gave 3 false swings before and 4 after.
+The target is 90% for both. The third set is the honest number. It is small,
+and easier than the second: the first rework already did well on it. Four
+clips with no swing gave 3 false swings originally, 4 after the first rework
+and 2 now.
 
-The first 14 began as 7 for tuning and 7 held back. The held-back 7 scored
-badly, so they were used for tuning too, and the fresh set was added.
+Fourteen clips were picked for the third set. Five were dropped on what the
+footage shows, before scoring: one of a child, two of what look like shadow
+swings, one staged and heavily cut, and one of a feeding drill with several
+people.
 
 Not in the table: three rapid volley or tap drills (27 swings under a second
-apart) and one clip of soft taps. Detection merges peaks within 0.8 s and does
-poorly on both (12/27 and 1/6 found). Drives in a solo drill are slower.
+apart; 10 found) and one clip of soft taps (1 of 6 found by the first rework).
+Detection merges peaks within 0.8 s.
 
 ## Faults found and fixed
 
@@ -46,11 +55,26 @@ poorly on both (12/27 and 1/6 found). Drives in a solo drill are slower.
 4. **One very fast peak hid slower swings.** The threshold now follows the
    session's median peak instead of its 90th percentile.
 
+5. **Small and up-and-down movements counted as swings.** The speed floor is
+   2.8 torso lengths/s, up from 2.0, and the wrist must move 0.4 torso lengths
+   sideways in the picture. Bouncing the ball on the racket mostly fails that.
+6. **Silent movements counted as swings.** See below.
+
+## Sound helps less than expected
+
+A hit is loud, but so are walls, bounces and shoes. On its own, the sharpest
+sound near a detection separated real from false swings only weakly (AUC about
+0.7, where 0.5 is chance). So sound is only used to reject a movement when
+nothing sharp is heard within 0.15 s. That removed 4 false swings from the
+second set and lost no real ones. On the third set it changed nothing, and the
+two movement rules made the whole difference.
+
+Steady hiss scores about as high as the limit, so the rule switches itself off
+in noisy recordings. It is skipped for clips with no sound, muted sound, or a
+slow-motion clip that isn't played in real time.
+
 ## Still wrong
 
-- **False swings when little is happening.** Bouncing the ball, walking and
-  picking the ball up are still accepted, because the threshold is relative to
-  the clip. A practice clip that is mostly drives is less exposed.
+- **Some feeds, walks and practice movements** still count as swings.
+- **Hits less than a second apart** are poorly detected.
 - **Moving cameras and cuts** break tracking. The tripod advice matters.
-- Ball-impact sound would separate a hit from an arm movement, and is the most
-  promising next step. In many of these clips the hits are clearly audible.
