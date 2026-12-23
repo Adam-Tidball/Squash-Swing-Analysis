@@ -440,3 +440,22 @@ def test_a_labels_file_without_hits_is_refused_as_contacts(clip, tmp_path, fakes
     lab.write_text(json.dumps({"swings": [{"contact": 1.5, "hit": None, "verdicts": {}}]}))
     assert analyze(clip, tmp_path, "--contacts", str(lab)) == cli.REFUSED
     assert "no swing has its hit marked" in capsys.readouterr().err
+
+
+def test_a_marked_hit_far_from_the_guess_still_finds_its_swing(clip, tmp_path, fakes):
+    analyze(clip, tmp_path)
+    run = latest(tmp_path)
+    cli.main(["label", str(run)])
+    labels = json.loads((run / "labels_template.json").read_text())
+    first = labels["swings"][0]
+    first["hit"] = round(first["contact"] - 0.5, 5)      # the tool followed the arm's return
+    lab = tmp_path / "labels.json"
+    lab.write_text(json.dumps(labels))
+    analyze(clip, tmp_path, "--no-render", "--contacts", str(lab))
+    doc = json.loads((latest(tmp_path) / "swings.json").read_text())
+    assert doc["unused_overrides"] == []
+    ev = next(s["events"] for s in doc["swings"]
+              if s.get("events") and s["events"]["contact_source"] == "manual")
+    assert ev["contact"] == first["hit"] and ev["detected_contact"] == first["contact"]
+    assert ev["start"] is None or ev["start"] <= ev["contact"]
+    assert ev["end"] is None or ev["end"] >= ev["contact"]

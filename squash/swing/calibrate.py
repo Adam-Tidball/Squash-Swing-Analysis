@@ -59,7 +59,7 @@ class Example:
 
 
 def load_labels(path: Path) -> dict:
-    blob = json.loads(Path(path).read_text())
+    blob = json.loads(Path(path).read_text(encoding="utf-8"))
     for s in blob.get("swings", []):
         bad = {k: v for k, v in (s.get("verdicts") or {}).items()
                if v not in (MEETS, NEEDS_WORK, CANNOT, None)}
@@ -71,13 +71,13 @@ def load_labels(path: Path) -> dict:
 
 def examples(run_dir: Path, labels_path: Path, *, setup: dict, rubric: Rubric) -> list[Example]:
     """Labelled swings matched to a run's detected swings by contact time."""
-    run = json.loads((Path(run_dir) / "run.json").read_text())
+    run = json.loads((Path(run_dir) / "run.json").read_text(encoding="utf-8"))
     cap = run["capture"]
     if (cap["view"], cap["hand"], cap["stroke"]) != (setup["view"], setup["hand"],
                                                     setup["stroke"]):
         raise CalibrationError(f"{run_dir} was filmed as {cap['view']}/{cap['hand']}/"
                                f"{cap['stroke']}, not the setup being calibrated")
-    doc = json.loads((Path(run_dir) / "swings.json").read_text())
+    doc = json.loads((Path(run_dir) / "swings.json").read_text(encoding="utf-8"))
     labels = load_labels(labels_path)
     if labels.get("rubric") not in (None, rubric.key):
         raise CalibrationError(f"{labels_path} labels {labels['rubric']}, not {rubric.key}")

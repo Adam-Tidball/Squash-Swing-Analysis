@@ -1,8 +1,7 @@
 """The ``swing`` command.
 
     swing probe clip.mov                       # is the clock real time?
-    swing analyze clip.mov --stroke forehand --view side --hand right \\
-        --backend vlmrun --max-billed-frames 20000
+    swing analyze clip.mov --stroke forehand --view side --hand right --open
 
 ``analyze`` runs ingest, input checks, the coarse pose pass, swing candidates
 and non-swing rules, the full-rate windows and swing events (M1-M2), the
@@ -21,6 +20,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import webbrowser
 from dataclasses import asdict
 from pathlib import Path
 
@@ -250,13 +250,14 @@ def cmd_analyze(args) -> int:
     try:
         doc, curves = pipeline.finish(candidates, info, events, coarse=coarse,
                                       windows=windows, overrides=manual, tracks=tracks,
-                                      hand=args.hand, assessor=assessor)
+                                      hand=args.hand, min_score=args.min_score,
+                                      assessor=assessor)
     except Exception as exc:            # noqa: BLE001 (assessment must not lose the swings)
         print(f"assessment failed, swings kept without verdicts: {type(exc).__name__}: {exc}",
               file=sys.stderr)
         doc, curves = pipeline.finish(candidates, info, events, coarse=coarse,
                                       windows=windows, overrides=manual, tracks=tracks,
-                                      hand=args.hand)
+                                      hand=args.hand, min_score=args.min_score)
     (run_dir / "swings.json").write_text(json.dumps(doc, indent=2))
     _print_swings(doc)
     if doc["unused_overrides"]:
@@ -280,11 +281,13 @@ def cmd_analyze(args) -> int:
         except Exception as exc:        # noqa: BLE001 (rendering must not lose the run)
             print(f"rendering failed, report has no videos: {type(exc).__name__}: {exc}",
                   file=sys.stderr)
-    run_record = json.loads((run_dir / "run.json").read_text())
+    run_record = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
     report_path = report.write(run_dir, run=run_record, doc=doc,
                                curves={i + 1: c for i, c in curves.items()}, files=files)
     print(f"report: {report_path}")
     print(f"wrote {run_dir}")
+    if args.open:
+        webbrowser.open(report_path.resolve().as_uri())
     return code
 
 
@@ -359,6 +362,8 @@ def cmd_label(args) -> int:
               file=sys.stderr)
         return REFUSED
     page_path, tmpl = labelling.write(run_dir, load_rubric(args.rubric))
+    if args.open:
+        webbrowser.open(Path(page_path).resolve().as_uri())
     print(f"open {page_path} in a browser, label the swings, and download labels.json")
     print(f"(or fill in {tmpl} by hand)")
     print("if you mark any hits, run the same swing analyze command again with "
@@ -418,7 +423,7 @@ def cmd_score(args) -> int:
         if not swings.is_file():
             print(f"refused: {swings} not found (run swing analyze first)", file=sys.stderr)
             return REFUSED
-        clips.append((json.loads(swings.read_text()), load_labels(Path(labels))))
+        clips.append((json.loads(swings.read_text(encoding="utf-8")), load_labels(Path(labels))))
     result = score_clips(clips)
     for ac, key in (("AC-1", "recall"), ("AC-2", "precision"), ("AC-3", "median_abs_error_ms")):
         value = result[ac][key]
@@ -460,7 +465,8 @@ def parser() -> argparse.ArgumentParser:
     a.add_argument("--view", required=True, choices=("side", "back"))
     a.add_argument("--hand", required=True, choices=("right", "left"))
     a.add_argument("--capture-fps", type=float, help="declare 240 for a retimed export")
-    a.add_argument("--backend", default="vlmrun", choices=("vlmrun", "mediapipe", "fake"))
+    a.add_argument("--backend", default="mediapipe", choices=("mediapipe", "vlmrun", "fake"),
+                   help="mediapipe is free and local (default); vlmrun bills per frame")
     a.add_argument("--max-billed-frames", type=int,
                    help="stop before billing more than this (required for vlmrun)")
     a.add_argument("--coarse-fps", type=float, default=cfg.COARSE_FPS,
@@ -475,6 +481,7 @@ def parser() -> argparse.ArgumentParser:
                    help="JSON of manual contact times that replace detected ones (FR-8)")
     a.add_argument("--coarse-only", action="store_true",
                    help="stop after finding candidates (no full-rate windows)")
+    a.add_argument("--open", action="store_true", help="open the report in the browser at the end")
     a.add_argument("--no-render", action="store_true",
                    help="skip the videos and contact sheet (report.html is still written)")
     a.add_argument("--vision", choices=("none", "typesafe", "fake"), default="none",
@@ -492,6 +499,7 @@ def parser() -> argparse.ArgumentParser:
 
     lb = sub.add_parser("label", help="write a page for labelling a run's swings (FR-17)")
     lb.add_argument("run_dir", type=Path)
+    lb.add_argument("--open", action="store_true", help="open the page in the browser")
     lb.add_argument("--rubric", type=Path, default=cfg.RUBRIC)
     lb.set_defaults(func=cmd_label)
 

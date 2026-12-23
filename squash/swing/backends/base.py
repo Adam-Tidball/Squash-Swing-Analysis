@@ -19,6 +19,7 @@ from __future__ import annotations
 import hashlib
 import json
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -165,11 +166,37 @@ class CachedPose:
         return PoseChunk(rendition, payload, usage, n if self.backend.billable else 0,
                          False, seconds)
 
+    def run_all(self, renditions: list[Rendition]) -> list[PoseChunk]:
+        """Every rendition, in order, adding each to ``done`` as it finishes.
+
+        A billed backend runs one at a time, so a failure stops the spending. A
+        local one runs ``workers`` at once.
+        """
+        workers = 1 if self.backend.billable else getattr(self.backend, "workers", 1)
+        todo = [r for r in renditions if not self.is_cached(r)]
+        if hasattr(self.backend, "expect"):
+            self.backend.expect(sum(r.n_frames for r in todo))
+        out = []
+        if workers == 1 or len(todo) < 2:
+            for r in renditions:
+                out.append(self.run_one(r))
+                self.done.append(out[-1])
+            return out
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            jobs = [pool.submit(self.run_one, r) for r in renditions]
+            try:
+                for job in jobs:
+                    out.append(job.result())
+                    self.done.append(out[-1])
+            except BaseException:
+                pool.shutdown(cancel_futures=True)
+                raise
+        return out
+
     def run(self, renditions: list[Rendition]) -> PoseTrack:
         self.plan(renditions)
         self.done = []
-        for r in renditions:
-            self.done.append(self.run_one(r))
+        self.run_all(renditions)
         # A copy: later calls append to self.done, and the track must keep
         # only its own chunks.
         return join(list(self.done))

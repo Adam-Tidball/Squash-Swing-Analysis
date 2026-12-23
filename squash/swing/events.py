@@ -77,11 +77,19 @@ def swing_start(speed: np.ndarray, c: int, level: float) -> int | None:
 
 
 def label_events(pt: PlayerTrack, *, hand: str, near: float,
-                 min_score: float | None = None) -> SwingEvents:
-    """Events for the swing whose coarse peak was at ``near`` (real seconds)."""
+                 min_score: float | None = None, hit: float | None = None) -> SwingEvents:
+    """Events for the swing whose coarse peak was at ``near`` (real seconds).
+
+    With ``hit``, a contact marked by hand, the other events are found around it.
+    """
     c, speed, _ = refine_contact(pt, hand=hand, near=near, min_score=min_score)
     t = pt.times
-    peak = float(speed[c])
+    if hit is not None:
+        c = int(np.argmin(np.abs(t - hit)))
+        around = speed[np.abs(t - hit) <= cfg.HIT_PEAK_S]
+        peak = float(np.nanmax(around)) if np.isfinite(around).any() else float(speed[c])
+    else:
+        peak = float(speed[c])
     flags: list[str] = []
     s = swing_start(speed, c, cfg.START_REL_SPEED * peak)
     e = _cross(speed, range(c, t.size), cfg.END_REL_SPEED * peak)
@@ -103,21 +111,23 @@ def label_events(pt: PlayerTrack, *, hand: str, near: float,
     if seen < cfg.MIN_SEEN_SHARE:
         flags.append(f"low confidence: wrist seen in {seen:.0%} of the swing")
     return SwingEvents(start=start, backswing_top=top,
-                       contact=peak_time(speed, t, c, cfg.PEAK_FIT_S),
+                       contact=peak_time(speed, t, c, cfg.PEAK_FIT_S) if hit is None else hit,
                        contact_argmax=float(t[c]), end=end, peak_speed=peak, flags=flags)
 
 
 # ── manual contact overrides ─────────────────────────────────────────────────
-def load_overrides(path: Path) -> list[float]:
+def load_overrides(path: Path) -> list[float | tuple[float, float]]:
     """Contact times (real seconds) from a JSON file.
 
     Either ``{"contacts": [12.345, ...]}`` or ``{"contacts": [{"time": 12.345}]}``;
     frame numbers work with a top-level ``"fps"``: ``[{"frame": 2963}]``.
-    A ``labels.json`` from the labelling page works too: its marked hits are used.
+    A ``labels.json`` from the labelling page works too: each marked hit comes
+    back as ``(hit, the contact it replaces)``, so it finds its swing however
+    far off the detected contact was.
     """
-    blob = json.loads(Path(path).read_text())
+    blob = json.loads(Path(path).read_text(encoding="utf-8"))
     if "contacts" not in blob and "swings" in blob:
-        hits = [float(s["hit"]) for s in blob["swings"] if s.get("hit") is not None]
+        hits = [(float(s["hit"]), float(s["contact"])) for s in blob["swings"] if s.get("hit") is not None]
         if not hits:
             raise ValueError(f"{path}: no swing has its hit marked")
         return sorted(hits)
@@ -135,14 +145,20 @@ def load_overrides(path: Path) -> list[float]:
     return sorted(out)
 
 
-def apply_overrides(events: list[SwingEvents | None], overrides: list[float],
+def apply_overrides(events: list[SwingEvents | None], overrides: list,
                     tolerance: float = cfg.OVERRIDE_TOLERANCE_S) -> list[float]:
     """Replace detected contacts with manual ones, in place. Returns unused overrides."""
     unused = []
-    for o in overrides:
-        best = min((ev for ev in events if ev is not None),
-                   key=lambda ev: abs((ev.detected_contact or ev.contact) - o), default=None)
-        if best is None or abs((best.detected_contact or best.contact) - o) > tolerance:
+    for item in overrides:
+        o, near = item if isinstance(item, tuple) else (item, item)
+
+        def gap(ev, near=near, o=o):
+            # Labels made on a run that already used marked hits name the hit itself.
+            found = ev.contact if ev.detected_contact is None else ev.detected_contact
+            return min(abs(found - near), abs(found - o))
+
+        best = min((ev for ev in events if ev is not None), key=gap, default=None)
+        if best is None or gap(best) > tolerance:
             unused.append(o)
             continue
         if best.contact_source != "manual":

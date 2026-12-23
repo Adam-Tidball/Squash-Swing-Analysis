@@ -377,7 +377,7 @@ def load_calibration(view: str, hand: str, stroke: str, rubric: Rubric,
     path = calibration_path(view, hand, stroke, rubric, directory)
     if not path.is_file():
         return None
-    cal = json.loads(path.read_text())
+    cal = json.loads(path.read_text(encoding="utf-8"))
     if cal.get("rubric") != rubric.key:
         raise RubricError(f"{path.name} was fitted for {cal.get('rubric')}, not {rubric.key}")
     cal["_digest"] = hashlib.sha256(path.read_bytes()).hexdigest()[:12]

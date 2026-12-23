@@ -65,8 +65,15 @@ PRECISION = 4             # upstream: decimal places on normalized coordinates
 PERSON_IOU = 0.6          # upstream: above this, two boxes are the same person
 
 # Local stand-in (MediaPipe Pose Landmarker). Not part of the RFP's stack;
-# see DECISIONS.md. The model file is downloaded by hand and kept out of git.
+# see DECISIONS.md. The model file is downloaded on first use, checked against
+# this hash, and kept out of git.
 MEDIAPIPE_MODEL = DATA_DIR / "models" / "pose_landmarker_heavy.task"
+MEDIAPIPE_MODEL_URL = ("https://storage.googleapis.com/mediapipe-models/pose_landmarker/"
+                       "pose_landmarker_heavy/float16/1/pose_landmarker_heavy.task")
+MEDIAPIPE_MODEL_SHA256 = "64437af838a65d18e5ba7a0d39b465540069bc8aae8308de3e318aad31fcbc7b"
+
+# Most windows tracked at once on this computer, to bound memory.
+MAX_POSE_WORKERS = 4
 
 # ── Input checks after pose (FR-2, FR-6) ─────────────────────────────────────
 # Starting points for warnings, not verdicts. Each says what it guards.
@@ -184,6 +191,11 @@ PEAK_FIT_S = 0.04
 CONTACT_MIN_SCORE = 0.5
 # A manual contact (override file) replaces the detected one within this.
 OVERRIDE_TOLERANCE_S = 0.3
+# A hit marked this far from the detected contact means the tool followed another
+# movement, so the swing's start and end are found again around the hit. The
+# wrist's peak speed is then read within the same distance of the hit; tracked
+# hits were 12-45 ms from the peak.
+HIT_PEAK_S = 0.15
 # A hand-marked hit counts as measured only if the run's contact is this close:
 # under one frame at 240 fps.
 HIT_MATCH_S = 0.004

@@ -27,6 +27,9 @@ conda activate squash
 cp .env.example .env          # at the repo root; paste VLMRUN_API_KEY=
 ```
 
+**Taking it to the court?** Follow [COURT_GUIDE.md](COURT_GUIDE.md) instead: a
+shorter setup, how to film, and what the report can and can't tell you.
+
 Without conda: Python 3.11+, ffmpeg on the PATH, then
 `pip install -e "squash[m0,test]"` from the repo root (`[m0]` brings
 MediaPipe and the M0 tools' needs; the bare package needs neither).
@@ -40,17 +43,19 @@ Footage, poses and run outputs stay under `running/data/` and
 ```bash
 swing probe clip.MOV                         # what the clip's clock says
 
-swing analyze clip.MOV --stroke forehand --view side --hand right \
-    --backend vlmrun --max-billed-frames 20000
+swing analyze clip.MOV --stroke forehand --view side --hand right --open
 ```
 
+- `--backend mediapipe` (the default) tracks poses on this computer, for free.
+  Its model is downloaded on first use to
+  `squash/data/models/pose_landmarker_heavy.task` and checked against a known
+  hash; `--mediapipe-model` uses another file. `--backend fake` is synthetic,
+  for tests.
+- `--open` opens the report in the browser at the end.
 - `--backend vlmrun` is ViTPose+ L on the VLM Run Gateway, the RFP's model.
   It bills per frame, so `--max-billed-frames` is required. A run whose
   uncached frames exceed it is refused before anything is sent. A missing
   API key is reported before any work starts.
-- `--backend mediapipe` runs a local stand-in for free (model download below;
-  default path `squash/data/models/pose_landmarker_heavy.task`, or pass
-  `--mediapipe-model`). `--backend fake` is synthetic, for tests.
 - `--trim 30` (with optional `--start 60`) analyzes part of a clip.
   `--coarse-fps 15` changes the coarse-pass rate; it never exceeds the clip's
   own rate, and frames are never duplicated.
@@ -66,7 +71,8 @@ swing analyze clip.MOV --stroke forehand --view side --hand right \
   model returns scores; MediaPipe does).
 - `--contacts contacts.json` replaces detected contacts with manual ones
   within 0.3 s (FR-8): `{"contacts": [12.345, {"time": 15.2}, {"frame": 4100}]}`,
-  with a top-level `"fps"` for frames. A `labels.json` with marked hits works too.
+  with a top-level `"fps"` for frames. A `labels.json` with marked hits works too, and each of its hits
+  finds its own swing however far off the detected contact was.
 - `--coarse-only` stops after the candidates, before any full-rate window.
 - `--no-render` skips the videos and contact sheet; `report.html` is still
   written. A rendering failure is reported and never loses the run.
@@ -128,16 +134,16 @@ can't show.
 The loop:
 
 ```bash
-swing analyze fh1.MOV --stroke forehand --view side --hand right --backend vlmrun \
-    --max-billed-frames 30000                    # add --vision typesafe --max-vision-reads 120
+swing analyze fh1.MOV --stroke forehand --view side --hand right
+                                                 # add --vision typesafe --max-vision-reads 120
 swing label squash/data/output/<run>             # writes label.html into the run folder
 # the coach opens label.html, watches each clip, picks a verdict per check,
 # ticks good reps, steps to the frame where the ball is hit and marks it,
 # and downloads labels.json
 
 # if any hits were marked, measure again at those frames (poses come from the cache)
-swing analyze fh1.MOV --stroke forehand --view side --hand right --backend vlmrun \
-    --max-billed-frames 30000 --contacts labels.json     # calibrate on this new run folder
+swing analyze fh1.MOV --stroke forehand --view side --hand right \
+    --contacts labels.json                       # calibrate on this new run folder
 
 swing calibrate --view side --hand right --stroke forehand \
     --train squash/data/output/<run1> run1-labels.json \

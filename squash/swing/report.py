@@ -31,6 +31,9 @@ LABELS = {
     "lunge_depth": "Lunge depth (hip drop)",
     "stride_length": "Stride length",
 }
+# Read at the contact frame and quick to change around it: a guess a few
+# hundredths of a second early moves these a lot (findings/2026-12-22-slow-motion-contact.md).
+NEEDS_MARKED_HIT = ("elbow_angle_at_contact", "contact_offset.x", "contact_offset.up")
 UNITS = {
     "swing_duration_ms": "ms", "peak_wrist_speed": "torso/s",
     "elbow_angle_at_contact": "°", "front_knee_angle_at_contact": "°",
@@ -188,9 +191,10 @@ def build(*, run: dict, doc: dict, curves: dict[int, dict], files: dict) -> str:
     parts.append("<h2>Session medians</h2>")
     meds, sds, counts = (session.get("medians") or {}, session.get("consistency_sd") or {},
                          session.get("counts") or {})
+    guessed = any(s["events"].get("contact_source") != "manual" for s in accepted)
     if meds:
         rows = "".join(
-            f"<tr><td>{_e(LABELS.get(k, k))}</td><td class='num'>{_num(meds[k], _places(k))}</td>"
+            f"<tr><td>{_e(LABELS.get(k, k))}{'†' if guessed and k in NEEDS_MARKED_HIT else ''}</td><td class='num'>{_num(meds[k], _places(k))}</td>"
             f"<td class='num'>{_num(sds.get(k), _places(k))}</td><td>{_e(_unit(k))}</td>"
             f"<td class='num'>{counts.get(k, 0)}</td></tr>"
             for k in sorted(meds, key=lambda k: list(LABELS).index(k) if k in LABELS else 99))
@@ -198,6 +202,11 @@ def build(*, run: dict, doc: dict, curves: dict[int, dict], files: dict) -> str:
                      '<th class="num">Swing-to-swing SD</th><th>Unit</th>'
                      '<th class="num">Swings</th></tr>'
                      f"{rows}</table></div>")
+        if guessed and any(k in NEEDS_MARKED_HIT for k in meds):
+            parts.append('<div class="warn">† Don\'t rely on these yet. They depend on the exact '
+                         "moment of the hit, which the tool guesses a few hundredths of a second "
+                         "early. Mark the hits with <code>swing label</code> and measure again to "
+                         "use them.</div>")
         spread = session.get("wrist_path_spread")
         if spread is not None:
             parts.append(f'<p class="meta">Wrist-path spread around contact: '
@@ -301,11 +310,12 @@ def _priorities(doc: dict, by_id: dict, files: dict) -> list[str]:
         return ['<div class="note">Not assessed: this run has no rubric assessment.</div>']
     shown = a.get("checks_shown") or []
     if a.get("calibration") is None:
-        return ['<div class="note">No verdicts yet. The rubric\'s standards are qualitative, '
-                "so every check is calibrated against a coach's labels for this setup before "
-                "it can say Meets or Needs work (AC-10). Until then each check shows its "
-                "measured value as Can't assess. To calibrate: <code>swing label</code> on "
-                "labelled runs, then <code>swing calibrate</code>.</div>"]
+        return ['<div class="note">No verdicts yet: the tool has to learn what good looks like '
+                "from labelled swings before it can say Meets or Needs work, so every check "
+                "below reads Can't assess. For now, use this report to watch each swing slowed "
+                "down, see how repeatable your swings are, and find the ones that differ. "
+                "To teach it, run <code>swing label</code> on this run, then "
+                "<code>swing calibrate</code> (AC-10).</div>"]
     out = []
     if not shown:
         out.append('<div class="note">A calibration exists for this setup, but no check '
@@ -456,8 +466,8 @@ def write(run_dir: Path, *, run: dict, doc: dict, curves: dict[int, dict], files
         "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 970 280' "
         "style='--accent:#c2410c;--swing:#8a94a3;color:#5b6470'>"
         "<style>text{fill:#5b6470;font:11px sans-serif}</style>"
-        f"{speed_chart}{path_chart}</svg>")
+        f"{speed_chart}{path_chart}</svg>", encoding="utf-8")
     out = run_dir / "report.html"
-    out.write_text(build(run=run, doc=doc, curves=curves, files=files))
+    out.write_text(build(run=run, doc=doc, curves=curves, files=files), encoding="utf-8")
     return out
 

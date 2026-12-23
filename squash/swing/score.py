@@ -22,7 +22,7 @@ from . import config as cfg
 
 
 def load_labels(path: Path) -> list[float]:
-    blob = json.loads(Path(path).read_text())
+    blob = json.loads(Path(path).read_text(encoding="utf-8"))
     fps = blob.get("fps")
     out = []
     for item in blob.get("swings", []):

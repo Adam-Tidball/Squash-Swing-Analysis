@@ -34,6 +34,11 @@ HFR_MIN_FPS = 100.0
 # files carry 1/600 s timebase rounding, so a few percent is normal jitter.
 IRREGULAR_TOLERANCE = 0.25
 
+# A clock tick longer than this share of a frame makes single intervals useless
+# as a frame rate (see ``classify``).
+COARSE_TICK = 0.1
+APPLE_TICK = 1 / 600        # QuickTime's usual clock
+
 
 @dataclass
 class TimingReport:
@@ -72,8 +77,12 @@ def rate(text: str | None) -> float | None:
 
 
 def _ffprobe(args: list[str], path: Path) -> str:
-    proc = subprocess.run(["ffprobe", "-v", "error", *args, str(path)],
-                          capture_output=True, text=True)
+    try:
+        proc = subprocess.run(["ffprobe", "-v", "error", *args, str(path)],
+                              capture_output=True, text=True)
+    except FileNotFoundError as exc:
+        raise ProbeError("ffmpeg is not installed, or this window was opened before it was. "
+                         "Install it (see COURT_GUIDE.md) and open a new window.") from exc
     if proc.returncode != 0:
         raise ProbeError(f"ffprobe cannot read {Path(path).name}: "
                          f"{proc.stderr.strip()[-500:] or 'unknown error'}")
@@ -146,8 +155,20 @@ def classify(probe: dict, pts: np.ndarray, *, capture_fps: float | None = None) 
     irregular = duplicates
     if dts.size:
         typical = float(np.median(dts))
-        measured = 1.0 / typical
-        irregular += int(np.sum(np.abs(dts / typical - 1) > IRREGULAR_TOLERANCE))
+        # A copied file can carry a finer time base than the clock its times
+        # were rounded to, so the times are checked against Apple's too.
+        on_apple_clock = bool(np.all(np.abs(pts / APPLE_TICK - np.round(pts / APPLE_TICK)) < 0.01))
+        tick = max(rate(video.get("time_base")) or 0.0, APPLE_TICK if on_apple_clock else 0.0)
+        if tick > COARSE_TICK * typical:
+            # The clock is too coarse for the frame rate: 240 fps on a 1/600 s
+            # clock alternates 2 and 3 ticks, and the median reads 200 or 300.
+            # The mean of the regular intervals is the real rate.
+            regular = np.abs(dts - typical) <= max(IRREGULAR_TOLERANCE * typical, 1.01 * tick)
+            measured = 1.0 / float(np.mean(dts[regular]))
+        else:
+            regular = np.abs(dts / typical - 1) <= IRREGULAR_TOLERANCE
+            measured = 1.0 / typical
+        irregular += int(np.sum(~regular))
     # The span the frames cover, counting the last frame's own duration.
     media_seconds = 0.0
     if pts.size:

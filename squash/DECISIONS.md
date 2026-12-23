@@ -6,6 +6,8 @@ first. Anything that changes cost or scope is an open question in
 
 | Date | Decision | Reason |
 |---|---|---|
+| 2026-12-23 | `swing analyze` tracks locally with MediaPipe by default; the paid gateway needs `--backend vlmrun` | Free, needs no key, and the tests on online footage used it. A first run on court day should not end at a missing API key. |
+| 2026-12-23 | The frame rate comes from the mean interval when the file's clock is coarse | 240 fps on QuickTime's 1/600 s clock alternates 2 and 3 ticks, so the median interval read 200 fps and flagged half the frames as irregular. |
 | 2026-12-22 | The hit is marked by eye on the labelling page, and checks learned from marked hits never judge swings with guessed ones | The guess runs 12-45 ms early on online slow-motion clips, which moves elbow angle by 12-81 degrees. Mixing the two would give wrong verdicts. |
 | 2026-12-22 | The labelling page starts on "the player", not "a coach" | Adam labels their own drives for the MVP; AC-10 counts only coach labels. |
 | 2026-12-22 | Contact is searched only among frames whose hitting wrist scores 0.5 or more | On 8 online slow-motion hits, jumps of a hidden wrist were taken as contact. Peak wrist speed still comes 12-45 ms before the hit, so elbow angle and contact point need a hand-marked contact. See findings/2026-12-22-slow-motion-contact.md. |

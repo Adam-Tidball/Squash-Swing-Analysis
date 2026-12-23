@@ -13,7 +13,7 @@ the whole pipeline runs offline on cached or fake poses.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from . import config as cfg
 from .assess import Assessor, assess_all, priorities
@@ -84,9 +84,8 @@ def label_windows(runner: CachedPose, windows: list[Window], candidates: list[Ca
     runner.plan([w.rendition for w in windows])        # refuses up front if over budget
     out: dict[int, SwingEvents | str] = {}
     tracks: dict[int, PlayerTrack] = {}
-    for w in windows:
-        chunk = runner.run_one(w.rendition)
-        runner.done.append(chunk)
+    chunks = runner.run_all([w.rendition for w in windows])
+    for w, chunk in zip(windows, chunks, strict=True):
         w.posed = join([chunk])
         for i in w.members:
             cand = candidates[i]
@@ -160,8 +159,9 @@ def measure(candidates: list[Candidate], events: dict, tracks: dict[int, PlayerT
 
 
 def finish(candidates: list[Candidate], info: dict, events: dict, *, coarse: PlayerTrack,
-           windows: list[Window], overrides: list[float],
+           windows: list[Window], overrides: list,
            tracks: dict[int, PlayerTrack] | None = None, hand: str = "right",
+           min_score: float | None = None,
            assessor: Assessor | None = None) -> tuple[dict, dict[int, dict]]:
     """Apply manual contacts, measure, assess, and build ``swings.json``.
 
@@ -170,6 +170,13 @@ def finish(candidates: list[Candidate], info: dict, events: dict, *, coarse: Pla
     labelled = [events.get(i) if isinstance(events.get(i), SwingEvents) else None
                 for i in range(len(candidates))]
     unused = apply_overrides(labelled, overrides) if overrides else []
+    for i, ev in enumerate(labelled):
+        if (ev is not None and ev.contact_source == "manual" and i in (tracks or {})
+                and abs(ev.contact - ev.detected_contact) > cfg.HIT_PEAK_S):
+            events[i] = replace(
+                label_events(tracks[i], hand=hand, near=ev.detected_contact,
+                             min_score=min_score, hit=ev.contact),
+                contact_source="manual", detected_contact=ev.detected_contact)
     metrics, session, curves = measure(candidates, events, tracks or {}, hand=hand)
     assessed, assessment_info = ({}, None)
     if assessor is not None:

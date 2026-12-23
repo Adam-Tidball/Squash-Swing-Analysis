@@ -175,18 +175,18 @@ def page(doc: dict, rubric: Rubric, run_id: str, clips: dict[int, str],
 
 
 def write(run_dir: Path, rubric: Rubric) -> tuple[Path, Path]:
-    doc = json.loads((run_dir / "swings.json").read_text())
+    doc = json.loads((run_dir / "swings.json").read_text(encoding="utf-8"))
     clips, frames = {}, {}
     for s in doc["swings"]:
         stem = f"swings/{s['id']:02d}"
         times = run_dir / f"{stem}_label.json"
         if times.is_file() and (run_dir / f"{stem}_label.mp4").is_file():
             clips[s["id"]] = f"{stem}_label.mp4"
-            frames[s["id"]] = json.loads(times.read_text())
+            frames[s["id"]] = json.loads(times.read_text(encoding="utf-8"))
         elif (run_dir / f"{stem}.mp4").is_file():       # a run from before hits could be marked
             clips[s["id"]] = f"{stem}.mp4"
     html_path = run_dir / "label.html"
-    html_path.write_text(page(doc, rubric, run_dir.name, clips, frames))
+    html_path.write_text(page(doc, rubric, run_dir.name, clips, frames), encoding="utf-8")
     tmpl = run_dir / "labels_template.json"
     tmpl.write_text(json.dumps(template(doc, rubric, run_dir.name), indent=2))
     return html_path, tmpl

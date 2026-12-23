@@ -557,3 +557,57 @@ def test_cli_trim_limits_the_pass(clips, tmp_path):
 def test_later_commands_say_when_they_arrive(capsys):
     assert cli.main(["history"]) == cli.USAGE
     assert "M5" in capsys.readouterr().err
+
+
+# ── court-day path ───────────────────────────────────────────────────────────
+def test_240_fps_on_apples_clock_reads_240(tmp_path):
+    from swing.timing import classify
+    ticks = np.floor(np.arange(2400) * 2.5 + 0.5)
+    for time_base in ("1/600", "1/19200"):              # a copied file can change the time base
+        probe = {"streams": [{"codec_type": "video", "time_base": time_base}]}
+        r = classify(probe, ticks / 600)
+        assert r.measured_fps == pytest.approx(240, abs=0.2)
+        assert r.irregular_intervals == 0 and r.verdict == "native"
+    dropped = np.delete(ticks, [500, 501, 900]) / 600    # real gaps still count
+    assert classify(probe, dropped).irregular_intervals == 2
+
+
+def test_default_backend_is_free_and_local():
+    args = cli.parser().parse_args(["analyze", "c.mov", "--stroke", "forehand", "--view", "side",
+                                    "--hand", "right"])
+    assert args.backend == "mediapipe" and not backends.make(args.backend).billable
+
+
+def test_a_damaged_model_download_is_not_kept(tmp_path, monkeypatch):
+    import httpx
+    from swing.backends import mediapipe_local
+    monkeypatch.setattr(httpx, "get", lambda url, **kw: httpx.Response(
+        200, content=b"not a model", request=httpx.Request("GET", url)))
+    path = tmp_path / "models" / "m.task"
+    with pytest.raises(RuntimeError, match="damaged"):
+        mediapipe_local.download_model(path)
+    assert not path.exists()
+
+
+def test_local_windows_run_in_parallel_and_stay_in_order(clips, cache):
+    chunks = ingest.coarse_renditions(ingest.open_source(clips["native"]), chunk_frames=15, cache_dir=cache)
+    one = CachedPose(FakePose(), cache_dir=cache / "a").run(chunks)
+    fake = FakePose()
+    fake.billable, fake.workers = False, 3
+    many = CachedPose(fake, cache_dir=cache / "b").run(chunks)
+    assert len(chunks) > 2 and np.array_equal(one.times, many.times)
+    assert one.persons == many.persons
+
+
+def test_native_log_lines_are_held_back_unless_the_work_fails(capfd):
+    from swing.backends.mediapipe_local import QuietStderr
+    quiet = QuietStderr()
+    with quiet, quiet:
+        os.write(2, b"noise\n")
+    assert "noise" not in capfd.readouterr().err
+    with pytest.raises(ValueError), quiet:
+        os.write(2, b"the reason\n")
+        raise ValueError
+    os.write(2, b"after\n")
+    err = capfd.readouterr().err
+    assert "the reason" in err and "after" in err

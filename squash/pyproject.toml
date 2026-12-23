@@ -12,6 +12,7 @@ license = { text = "Apache-2.0" }
 # use cv2 takes it from one build, opencv-contrib-python, which mediapipe
 # requires anyway; mixing OpenCV wheels in one environment breaks `import cv2`.
 dependencies = [
+    "httpx>=0.27",                          # downloads the pose model on first use
     "numpy>=1.26",
     "openai>=1.40",
     "python-dotenv>=1.0",
