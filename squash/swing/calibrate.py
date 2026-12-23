@@ -36,8 +36,8 @@ from pathlib import Path
 import numpy as np
 
 from . import config as cfg
-from .rubric import (CANNOT, ESTIMATED, MARKED, MEETS, NEEDS_WORK, Rubric, calibration_path, geometry_verdict,
-                     vision_verdict)
+from .rubric import (BALL, CANNOT, ESTIMATED, MARKED, MEETS, NEEDS_WORK, Rubric, calibration_path,
+                     geometry_verdict, vision_verdict)
 from .score import match
 
 
@@ -159,10 +159,12 @@ def calibrate(rubric: Rubric, train: list[Example], heldout: list[Example], *,
         entry: dict = {}
         g = check.get("geometry")
         if g:
-            # Marked and estimated hits don't mix. Any marked training swing means
+            # Hits found in different ways don't mix. Any marked training swing means
             # the check is learned, and tested, on marked swings only.
-            bases = {_basis(ex, g["feature"]) for ex in train}
-            basis = MARKED if MARKED in bases else ESTIMATED if ESTIMATED in bases else None
+            # Otherwise the way most of them were found decides.
+            bases = [b for ex in train if (b := _basis(ex, g["feature"])) is not None]
+            basis = (MARKED if MARKED in bases else
+                     max((ESTIMATED, BALL), key=bases.count) if bases else None)
             rows = [(v, ex.verdicts[cid] == MEETS, ex.good_rep) for ex in train
                     if ex.verdicts.get(cid) in (MEETS, NEEDS_WORK)
                     and _basis(ex, g["feature"]) == basis

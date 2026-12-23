@@ -1,8 +1,9 @@
 """Swing events from the fine pass (FR-8): start, backswing top, contact, end.
 
 Contact is peak hitting-wrist speed (the RFP's contact proxy), refined to a
-sub-frame time by a parabola fit, unless a manual override file names a
-contact within ``OVERRIDE_TOLERANCE_S``. End is where wrist speed falls
+sub-frame time by a parabola fit, unless the ball could be followed into the
+hit (``swing.follow``) or a manual override file names a contact within
+``OVERRIDE_TOLERANCE_S``. End is where wrist speed falls
 below a share of the swing's peak after contact. Start is where the
 backswing's movement begins (see ``swing_start``), and the backswing top is
 the highest wrist between start and contact. Each event is in real seconds,
@@ -33,8 +34,8 @@ class SwingEvents:
     end: float | None
     peak_speed: float                   # torso lengths/s at contact (full rate)
     contact_argmax: float | None = None     # fastest frame, before the peak fit
-    contact_source: str = "wrist_peak"  # wrist_peak | manual
-    detected_contact: float | None = None   # kept when a manual override replaces it
+    contact_source: str = "wrist_peak"  # wrist_peak | ball_path | manual
+    detected_contact: float | None = None   # the estimate that ball_path or manual replaced
     flags: list[str] = field(default_factory=list)
 
     def as_dict(self) -> dict:
@@ -154,7 +155,7 @@ def apply_overrides(events: list[SwingEvents | None], overrides: list,
 
         def gap(ev, near=near, o=o):
             # Labels made on a run that already used marked hits name the hit itself.
-            found = ev.contact if ev.detected_contact is None else ev.detected_contact
+            found = ev.detected_contact if ev.contact_source == "manual" else ev.contact
             return min(abs(found - near), abs(found - o))
 
         best = min((ev for ev in events if ev is not None), key=gap, default=None)
