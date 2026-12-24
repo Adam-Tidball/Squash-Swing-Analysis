@@ -38,6 +38,8 @@ BODY_COLOR = (90, 220, 140)
 ARM_COLOR = (255, 150, 40)          # the hitting arm
 TRAIL_COLOR = (255, 210, 60)
 CONTACT_COLOR = (255, 70, 70)
+BALL_COLOR = (60, 220, 255)
+RACKET_COLOR = (230, 90, 255)
 TEXT_COLOR = (255, 255, 255)
 PANEL_COLOR = (0, 0, 0)
 
@@ -230,9 +232,50 @@ def annotated_video(renditions: list[Rendition], pt: PlayerTrack, swings: list[d
     return k
 
 
+def draw_ball(draw: ImageDraw.ImageDraw, ball, t: float, height: int) -> None:
+    """The ball's path up to ``t``, one dot per frame it was seen in."""
+    if t > ball.times[-1] + cfg.BALL_SHOWN_AFTER_S:
+        return
+    r = max(2, height // 300)
+    for (x, y), when in zip(ball.xy, ball.times, strict=True):
+        if when <= t:
+            draw.ellipse([x - r, y - r, x + r, y + r], fill=BALL_COLOR)
+    now = int(np.argmin(np.abs(ball.times - t)))
+    if ball.times[0] <= t <= ball.times[-1]:
+        x, y = ball.xy[now]
+        draw.ellipse([x - 4 * r, y - 4 * r, x + 4 * r, y + 4 * r], outline=BALL_COLOR,
+                     width=max(2, r))
+
+
+def draw_racket(draw: ImageDraw.ImageDraw, racket, t: float, height: int) -> None:
+    """The box round the racket, if it was found when last looked for near ``t``."""
+    near = [b for b in racket.boxes if abs(b["time"] - t) <= cfg.RACKET_DRAW_EVERY_S / 2]
+    if near:
+        b = min(near, key=lambda b: abs(b["time"] - t))
+        draw.rectangle([float(v) for v in b["box"]], outline=RACKET_COLOR,
+                       width=max(2, height // 300))
+
+
+RACKET_WORDS = {"up": "up", "low": "low, worth a look"}
+
+
+def follow_line(ball, racket) -> str:
+    """What was followed in this swing, in words."""
+    said = []
+    if ball is not None:
+        said.append("ball followed to the hit" if ball.times.size else
+                    f"ball: can't tell ({ball.reason})")
+    if racket is not None:
+        said.append(f"racket {RACKET_WORDS[racket.status]}" if racket.status in RACKET_WORDS
+                    else "racket: can't tell")
+    return "   ".join(said)
+
+
 def swing_clip(rendition: Rendition, pt: PlayerTrack, ev: SwingEvents | dict, out: Path, *,
-               swing_id: int, hand: str, metrics: dict | None) -> int:
+               swing_id: int, hand: str, metrics: dict | None, ball=None, racket=None) -> int:
     """One swing's full-rate frames, slowed, with the contact frame marked.
+
+    ``ball`` (a BallPath) and ``racket`` (a RacketWatch) are drawn where they were seen.
 
     Also writes ``NN_label.mp4``, the same frames with nothing drawn on them, for
     marking the hit by eye, and ``NN_label.json`` with each frame's real time.
@@ -266,6 +309,10 @@ def swing_clip(rendition: Rendition, pt: PlayerTrack, ev: SwingEvents | dict, ou
         k = row_for(pt, t)
         if k is not None:
             draw_player(d, pt.xy[k], hand=hand, width=max(2, pt.height // 300))
+        if racket is not None:
+            draw_racket(d, racket, t, pt.height)
+        if ball is not None and ball.times.size:
+            draw_ball(d, ball, t, pt.height)
         phase = ("backswing" if t < e["contact"] - 0.01 else
                  "CONTACT" if k == c_row else "follow-through")
         if k is not None and k == c_row:
@@ -276,8 +323,8 @@ def swing_clip(rendition: Rendition, pt: PlayerTrack, ev: SwingEvents | dict, ou
                           width=max(3, pt.height // 200))
         lines = [f"swing #{swing_id}   t {t:.3f} s   {phase}   "
                  f"slowed {real_fps / cfg.CLIP_PLAYBACK_FPS:.0f}x",
-                 metric_line(metrics)]
-        framed = panel(img, lines, size=size)
+                 metric_line(metrics), follow_line(ball, racket)]
+        framed = panel(img, lines, size=size, rows=3)
         if writer is None:
             writer = Writer(out, framed.width, framed.height, cfg.CLIP_PLAYBACK_FPS)
         writer.write(framed)

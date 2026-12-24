@@ -3,7 +3,8 @@
     coarse track -> player lock -> candidates (+ non-swing rules)
                  -> full-rate windows around accepted/uncertain candidates
                  -> player lock per window (seeded from the coarse box)
-                 -> events per swing -> manual overrides
+                 -> events per swing -> ball and racket followed (swing.follow)
+                 -> manual overrides
                  -> metrics per swing + session summary
                  -> rubric features, vision answers, verdicts, priorities -> swings.json
 
@@ -25,7 +26,7 @@ from .ingest import Rendition, Source, make_rendition
 from .signal import SignalError
 from .track import PlayerTrack, player_track
 
-SWINGS_CONTRACT = "swings-v3"
+SWINGS_CONTRACT = "swings-v4"
 
 
 @dataclass
@@ -102,7 +103,8 @@ def swings_document(candidates: list[Candidate], info: dict, events: dict, *,
                     coarse: PlayerTrack, unused_overrides: list[float],
                     windows: list[Window], metrics: dict[int, dict] | None = None,
                     session: dict | None = None, assessed: dict[int, dict] | None = None,
-                    assessment_info: dict | None = None) -> dict:
+                    assessment_info: dict | None = None,
+                    balls: dict | None = None, rackets: dict | None = None) -> dict:
     """Deterministic for the same poses: no timestamps or run ids (AC-5)."""
     swings = []
     for i, cand in enumerate(candidates):
@@ -111,6 +113,10 @@ def swings_document(candidates: list[Candidate], info: dict, events: dict, *,
         if isinstance(ev, SwingEvents):
             entry["events"] = ev.as_dict()
             entry["metrics"] = (metrics or {}).get(i)
+            if i in (balls or {}):
+                entry["ball"] = balls[i].as_dict()
+            if i in (rackets or {}):
+                entry["racket"] = rackets[i].as_dict()
             entry.update((assessed or {}).get(i) or {})
         elif ev is not None:
             entry["events"] = None
@@ -162,7 +168,8 @@ def finish(candidates: list[Candidate], info: dict, events: dict, *, coarse: Pla
            windows: list[Window], overrides: list,
            tracks: dict[int, PlayerTrack] | None = None, hand: str = "right",
            min_score: float | None = None,
-           assessor: Assessor | None = None) -> tuple[dict, dict[int, dict]]:
+           assessor: Assessor | None = None, balls: dict | None = None,
+           rackets: dict | None = None) -> tuple[dict, dict[int, dict]]:
     """Apply manual contacts, measure, assess, and build ``swings.json``.
 
     Returns ``(swings document, aligned curves by candidate index)``.
@@ -184,7 +191,8 @@ def finish(candidates: list[Candidate], info: dict, events: dict, *, coarse: Pla
                                                windows)
     doc = swings_document(candidates, info, events, coarse=coarse, unused_overrides=unused,
                           windows=windows, metrics=metrics, session=session,
-                          assessed=assessed, assessment_info=assessment_info)
+                          assessed=assessed, assessment_info=assessment_info,
+                          balls=balls, rackets=rackets)
     if assessor is not None:
         doc["assessment"]["priorities"] = priorities(doc["swings"], assessor.rubric)
     return doc, curves
