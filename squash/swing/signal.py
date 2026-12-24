@@ -156,6 +156,9 @@ def contact(xy: np.ndarray, scores: np.ndarray | None, t: np.ndarray, *, hand: s
             max_fill_s: float | None = None) -> tuple[int, np.ndarray, float]:
     """The contact proxy: peak hitting-wrist speed, only where the wrist was seen.
 
+    Frames whose wrist scores under ``CONTACT_MIN_SCORE`` can't be the peak,
+    unless no frame in the search span does better.
+
     ``within`` limits the search to a real-time span. Returns ``(row of the
     peak, speed per row with NaN where unseen, unit)``. This is the single
     definition the pipeline and the M0 tools share.
@@ -163,9 +166,18 @@ def contact(xy: np.ndarray, scores: np.ndarray | None, t: np.ndarray, *, hand: s
     unit = torso_length(xy)
     gated = gate(xy, scores, min_score)
     speed = wrist_speed(gated, t, hand, unit, max_fill_s=max_fill_s)
-    search = speed.copy()
+    # Speed from trusted frames only. Dropping them before the derivative matters:
+    # masking afterwards would keep the jump into the first trusted frame.
+    trusted = wrist_speed(gate(gated, scores, cfg.CONTACT_MIN_SCORE), t, hand, unit,
+                          max_fill_s=max_fill_s)
+    outside = np.zeros(t.size, dtype=bool)
     if within is not None:
-        search[(t < within[0]) | (t > within[1])] = np.nan
+        outside = (t < within[0]) | (t > within[1])
+    search = np.where(outside, np.nan, trusted)
+    if np.isfinite(search).any():
+        speed = np.where(np.isfinite(trusted), trusted, speed)
+    else:
+        search = np.where(outside, np.nan, speed)
     if np.isfinite(search).sum() < 1:
         seen = int(np.isfinite(gated[:, J[f"{hand}_wrist"], 0]).sum())
         raise SignalError(

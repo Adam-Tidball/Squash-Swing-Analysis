@@ -1,0 +1,12 @@
+{"source": "SloMo-44K (Hugging Face, james020619/SloMo-44K)",
+ "contact_frame": "frame index from 0 where the ball meets the strings, read by eye",
+ "clips": [
+  {"clip": "train/14/vimeo_113236013_104_265_0_1280_0_720.mp4", "contact_frame": 128, "plus_minus": 1},
+  {"clip": "train/9/vimeo_254790259_2608_2802_0_720_0_1280.mp4", "contact_frame": 59, "plus_minus": 1.5},
+  {"clip": "train/33/vimeo_482626041_83_345_0_1920_0_1080.mp4", "contact_frame": 227.5, "plus_minus": 1},
+  {"clip": "train/5/vimeo_482626041_366_629_0_1920_0_1080.mp4", "contact_frame": 253.5, "plus_minus": 1},
+  {"clip": "train/28/vimeo_482626041_650_933_0_1920_0_1080.mp4", "contact_frame": 280, "plus_minus": 1},
+  {"clip": "train/20/youtube_Zctr0P5SL5w_103_609_0_720_0_1280.mp4", "contact_frame": 495, "plus_minus": 1},
+  {"clip": "train/3/youtube_dXCnsXZU4IE_513_957_0_720_0_1280.mp4", "contact_frame": 231.5, "plus_minus": 1},
+  {"clip": "train/27/youtube_dXCnsXZU4IE_1487_1790_0_720_0_1280.mp4", "contact_frame": 278, "plus_minus": 1}
+]}

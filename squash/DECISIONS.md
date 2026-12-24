@@ -6,6 +6,11 @@ first. Anything that changes cost or scope is an open question in
 
 | Date | Decision | Reason |
 |---|---|---|
+| 2026-12-23 | `swing analyze` tracks locally with MediaPipe by default; the paid gateway needs `--backend vlmrun` | Free, needs no key, and the tests on online footage used it. A first run on court day should not end at a missing API key. |
+| 2026-12-23 | The frame rate comes from the mean interval when the file's clock is coarse | 240 fps on QuickTime's 1/600 s clock alternates 2 and 3 ticks, so the median interval read 200 fps and flagged half the frames as irregular. |
+| 2026-12-22 | The hit is marked by eye on the labelling page, and checks learned from marked hits never judge swings with guessed ones | The guess runs 12-45 ms early on online slow-motion clips, which moves elbow angle by 12-81 degrees. Mixing the two would give wrong verdicts. |
+| 2026-12-22 | The labelling page starts on "the player", not "a coach" | Adam labels their own drives for the MVP; AC-10 counts only coach labels. |
+| 2026-12-22 | Contact is searched only among frames whose hitting wrist scores 0.5 or more | On 8 online slow-motion hits, jumps of a hidden wrist were taken as contact. Peak wrist speed still comes 12-45 ms before the hit, so elbow angle and contact point need a hand-marked contact. See findings/2026-12-22-slow-motion-contact.md. |
 | 2026-12-22 | A swing needs 2.8 torso lengths/s and 0.4 torso lengths of sideways movement; sound only rejects a swing, when nothing sharp is heard within 0.15 s | Impact sound was tested as the main check and separated real from false swings only weakly. On 9 clips marked after the rules were fixed: 31/35 swings found, 31/33 detections correct. |
 | 2026-12-22 | Swings are found from the wrist's net speed relative to the hips over 0.3 s; the bar is 0.65x the session's median peak; the arm's return is rejected | Adam asked to test and improve on online footage. On 9 fresh clips, swings found went from 8/15 to 13/15 and correct detections from 44% to 52%. See findings/2026-12-22-online-footage.md. |
 | 2026-12-22 | Online clips stay out of the repo; only their ids and hand marks are kept | The footage belongs to its uploaders. |

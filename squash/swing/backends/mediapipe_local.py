@@ -11,6 +11,12 @@ BlazePose's 33 landmarks map onto COCO-17; ``visibility`` becomes
 
 from __future__ import annotations
 
+import hashlib
+import os
+import sys
+import tempfile
+import threading
+import time
 from pathlib import Path
 
 import numpy as np
@@ -39,6 +45,87 @@ def landmarks_to_item(frame_id: int, track: int, lms) -> dict:
     }
 
 
+def download_model(path: Path) -> None:
+    """Fetch the default model once, and keep it only if its hash is right."""
+    import httpx            # brings its own certificates, unlike urllib on a Mac
+
+    print("downloading the pose model (31 MB, first run only) …", flush=True)
+    try:
+        r = httpx.get(cfg.MEDIAPIPE_MODEL_URL, timeout=300, follow_redirects=True)
+        r.raise_for_status()
+    except httpx.HTTPError as exc:
+        raise RuntimeError(
+            f"could not download the pose model ({type(exc).__name__}). Check the internet "
+            f"connection, or save {cfg.MEDIAPIPE_MODEL_URL} as {path}") from exc
+    if hashlib.sha256(r.content).hexdigest() != cfg.MEDIAPIPE_MODEL_SHA256:
+        raise RuntimeError("the downloaded pose model is damaged or has changed; try again")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".partial")
+    tmp.write_bytes(r.content)
+    tmp.replace(path)
+
+
+class QuietStderr:
+    """Hold back MediaPipe's native log lines, which bury the real output.
+
+    C++ code writes them straight to file descriptor 2. If the work fails they
+    are printed after all, since they may say why. Windows are tracked in
+    parallel, so the descriptor is shared: the first one in moves it, and the
+    last one out puts it back.
+    """
+
+    def __init__(self):
+        self.lock, self.users, self.failed = threading.Lock(), 0, False
+
+    def __enter__(self):
+        with self.lock:
+            if self.users == 0:
+                sys.stderr.flush()
+                self.failed = False
+                self.held = tempfile.TemporaryFile()
+                self.saved = os.dup(2)
+                os.dup2(self.held.fileno(), 2)
+            self.users += 1
+
+    def __exit__(self, kind, exc, tb):
+        with self.lock:
+            self.users -= 1
+            self.failed |= kind is not None
+            if self.users:
+                return
+            sys.stderr.flush()
+            os.dup2(self.saved, 2)
+            os.close(self.saved)
+            if self.failed:
+                self.held.seek(0)
+                sys.stderr.write(self.held.read().decode("utf-8", "replace"))
+            self.held.close()
+
+
+class Progress:
+    """One line that updates in a terminal; silent when output goes to a file."""
+
+    def __init__(self, total: int, every: float = 1.0):
+        self.total, self.every, self.done = total, every, 0
+        self.t0 = self.last = time.monotonic()
+        self.lock, self.on = threading.Lock(), sys.stdout.isatty()
+
+    def step(self) -> None:
+        with self.lock:
+            self.done += 1
+            now = time.monotonic()
+            if not self.on or (now - self.last < self.every and self.done < self.total):
+                return
+            self.last = now
+            left = (now - self.t0) / self.done * max(0, self.total - self.done)
+            print(f"\r  tracking: {self.done} of {self.total} frames, "
+                  f"about {left / 60:.1f} min left   ",
+                  end="\n" if self.done >= self.total else "", flush=True)
+
+
+QUIET = QuietStderr()
+
+
 class MediaPipePose:
     name = "mediapipe"
     billable = False
@@ -48,7 +135,19 @@ class MediaPipePose:
         self.num_poses = num_poses    # 2, so a second person is seen and can be warned about
         # Content, not file name: lite/full/heavy downloads are often saved
         # under the same name, and a swapped model must not reuse old poses.
-        self._digest = file_digest(self.model)[:16] if self.model.is_file() else None
+        # Each landmarker keeps about two cores busy.
+        self.workers = max(1, min(cfg.MAX_POSE_WORKERS, (os.cpu_count() or 2) // 2))
+        self.progress = Progress(0)
+        self._digest = None
+        self._read_digest()
+
+    def _read_digest(self) -> None:
+        if self.model.is_file():
+            self._digest = file_digest(self.model)[:16]
+
+    def expect(self, n_frames: int) -> None:
+        """How many frames are coming, for the progress line."""
+        self.progress = Progress(n_frames)
 
     def describe(self) -> dict:
         try:
@@ -60,12 +159,16 @@ class MediaPipePose:
                 "mediapipe": version, "num_poses": self.num_poses}
 
     def check_ready(self) -> None:
+        try:
+            import mediapipe  # noqa: F401  (fails here, not mid-run, if missing)
+        except ImportError as exc:
+            raise RuntimeError('MediaPipe is not installed: run pip install -e "squash[local]" '
+                               "from the repo folder") from exc
         if not self.model.is_file():
-            raise FileNotFoundError(
-                f"MediaPipe model not found at {self.model}. Download "
-                "pose_landmarker_heavy.task (see README) into squash/data/models/, "
-                "or pass --mediapipe-model.")
-        import mediapipe  # noqa: F401  (fails here, not mid-run, if missing)
+            if self.model != cfg.MEDIAPIPE_MODEL:
+                raise FileNotFoundError(f"MediaPipe model not found at {self.model}")
+            download_model(self.model)
+            self._read_digest()
 
     def estimate(self, rendition: Rendition) -> tuple[dict, dict | None]:
         self.check_ready()
@@ -79,7 +182,7 @@ class MediaPipePose:
         cap = cv2.VideoCapture(str(rendition.path))
         frames, items = [], []
         try:
-            with vision.PoseLandmarker.create_from_options(options) as landmarker:
+            with QUIET, vision.PoseLandmarker.create_from_options(options) as landmarker:
                 i, last_ms = 0, -1
                 while True:
                     ok, bgr = cap.read()
@@ -98,6 +201,7 @@ class MediaPipePose:
                     items += [landmarks_to_item(i, t, lms)
                               for t, lms in enumerate(result.pose_landmarks)]
                     i += 1
+                    self.progress.step()
         finally:
             cap.release()
         payload = {"content": {"object": "vid.pose.kpts", "kpts_labels": KPT_NAMES,

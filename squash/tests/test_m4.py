@@ -377,3 +377,85 @@ def test_label_calibrate_and_reanalyze(clip, tmp_path, fakes):
     analyze(clip, tmp_path, "--no-render")                   # picks the calibration up
     doc = json.loads((latest(tmp_path) / "swings.json").read_text())
     assert doc["assessment"]["calibration"] is not None and doc["assessment"]["checks_shown"] == []
+
+
+# ── marking the hit ──────────────────────────────────────────────────────────
+def on_contact(example, basis):
+    for f in example.features.values():
+        f.update(frame="contact", contact_basis=basis)
+    return example
+
+
+def test_marked_and_guessed_hits_never_mix():
+    setup = {"view": "side", "hand": "right", "stroke": "forehand"}
+    marked = [on_contact(e, "marked") for e in labelled(30)]
+    guessed = [on_contact(e, "estimated") for e in labelled(30, offset=50)]
+    held = [on_contact(e, "marked") for e in labelled(12, offset=100)]
+    held_guessed = [on_contact(e, "estimated") for e in labelled(12, offset=200)]
+    cal = calibrate.calibrate(RUB, marked + guessed, held + held_guessed, setup=setup)
+    arm = cal["checks"]["arm_at_contact"]["geometry"]
+    assert arm["contact_basis"] == "marked"
+    assert arm["train_n"] == 30 and arm["heldout_n"] == 12       # the guessed ones left out
+    for basis, expected in (("marked", {"meets", "needs_work"}), ("estimated", {"cannot_assess"})):
+        f = {"elbow_angle_at_contact": {"value": 170.0, "confidence": 0.9, "frame": "contact",
+                                        "time": 1.0, "contact_basis": basis}}
+        got = rubric.assess(RUB, f, {}, cal)["arm_at_contact"]
+        assert got["verdict"] in expected
+        assert basis == "marked" or "mark it" in got["reason"]
+
+
+def test_marking_hits_on_the_label_page_and_measuring_at_them(clip, tmp_path, fakes, capsys):
+    analyze(clip, tmp_path)
+    run = latest(tmp_path)
+    cli.main(["label", str(run)])
+    page = (run / "label.html").read_text()
+    assert "swings/01_label.mp4" in page and "This is the hit" in page
+    times = json.loads((run / "swings" / "01_label.json").read_text())["times"]
+    probe = subprocess.run(["ffprobe", "-v", "error", "-count_frames", "-show_entries",
+                            "stream=nb_read_frames", "-of", "csv=p=0",
+                            str(run / "swings" / "01_label.mp4")], capture_output=True, text=True)
+    assert int(probe.stdout.strip().strip(",")) == len(times)   # one time per frame shown
+
+    labels = json.loads((run / "labels_template.json").read_text())
+    for s in labels["swings"]:
+        s["hit"] = round(s["contact"] + 0.03, 5)
+        s["verdicts"]["arm_at_contact"] = "meets"
+    lab = tmp_path / "labels.json"
+    lab.write_text(json.dumps(labels))
+    train = ["calibrate", "--view", "side", "--hand", "right", "--stroke", "forehand",
+             "--calibration-dir", str(tmp_path / "cal2"), "--train"]
+    assert cli.main(train + [str(run), str(lab)]) == cli.REFUSED     # measured at the guess
+    assert "--contacts" in capsys.readouterr().err
+    analyze(clip, tmp_path, "--no-render", "--contacts", str(lab))
+    again = latest(tmp_path)
+    got = [s["events"] for s in json.loads((again / "swings.json").read_text())["swings"]
+           if s.get("events") and s["candidate"]["status"] != "rejected"]
+    assert [e["contact"] for e in got] == [s["hit"] for s in labels["swings"]]
+    assert all(e["contact_source"] == "manual" for e in got)
+    assert cli.main(train + [str(again), str(lab)]) == cli.DONE
+
+
+def test_a_labels_file_without_hits_is_refused_as_contacts(clip, tmp_path, fakes, capsys):
+    lab = tmp_path / "labels.json"
+    lab.write_text(json.dumps({"swings": [{"contact": 1.5, "hit": None, "verdicts": {}}]}))
+    assert analyze(clip, tmp_path, "--contacts", str(lab)) == cli.REFUSED
+    assert "no swing has its hit marked" in capsys.readouterr().err
+
+
+def test_a_marked_hit_far_from_the_guess_still_finds_its_swing(clip, tmp_path, fakes):
+    analyze(clip, tmp_path)
+    run = latest(tmp_path)
+    cli.main(["label", str(run)])
+    labels = json.loads((run / "labels_template.json").read_text())
+    first = labels["swings"][0]
+    first["hit"] = round(first["contact"] - 0.5, 5)      # the tool followed the arm's return
+    lab = tmp_path / "labels.json"
+    lab.write_text(json.dumps(labels))
+    analyze(clip, tmp_path, "--no-render", "--contacts", str(lab))
+    doc = json.loads((latest(tmp_path) / "swings.json").read_text())
+    assert doc["unused_overrides"] == []
+    ev = next(s["events"] for s in doc["swings"]
+              if s.get("events") and s["events"]["contact_source"] == "manual")
+    assert ev["contact"] == first["hit"] and ev["detected_contact"] == first["contact"]
+    assert ev["start"] is None or ev["start"] <= ev["contact"]
+    assert ev["end"] is None or ev["end"] >= ev["contact"]

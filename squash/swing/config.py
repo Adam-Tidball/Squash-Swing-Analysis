@@ -65,8 +65,15 @@ PRECISION = 4             # upstream: decimal places on normalized coordinates
 PERSON_IOU = 0.6          # upstream: above this, two boxes are the same person
 
 # Local stand-in (MediaPipe Pose Landmarker). Not part of the RFP's stack;
-# see DECISIONS.md. The model file is downloaded by hand and kept out of git.
+# see DECISIONS.md. The model file is downloaded on first use, checked against
+# this hash, and kept out of git.
 MEDIAPIPE_MODEL = DATA_DIR / "models" / "pose_landmarker_heavy.task"
+MEDIAPIPE_MODEL_URL = ("https://storage.googleapis.com/mediapipe-models/pose_landmarker/"
+                       "pose_landmarker_heavy/float16/1/pose_landmarker_heavy.task")
+MEDIAPIPE_MODEL_SHA256 = "64437af838a65d18e5ba7a0d39b465540069bc8aae8308de3e318aad31fcbc7b"
+
+# Most windows tracked at once on this computer, to bound memory.
+MAX_POSE_WORKERS = 4
 
 # ── Input checks after pose (FR-2, FR-6) ─────────────────────────────────────
 # Starting points for warnings, not verdicts. Each says what it guards.
@@ -176,8 +183,22 @@ END_REL_SPEED = 0.2
 # probably asymmetric, so the narrower span is the safer start. Both the
 # fitted and the argmax contact are recorded for AC-3 to decide. 0 = no fit.
 PEAK_FIT_S = 0.04
+# Contact is searched only among frames whose hitting wrist scores at least this
+# (all frames, when none does or the backend gives no scores). A hidden wrist's
+# guessed position jumps, and the jump beats the real swing: on online slow-motion
+# clips that put contact 85 ms early. Even so, the wrist is fastest shortly
+# before the hit (see findings/2026-12-22-slow-motion-contact.md).
+CONTACT_MIN_SCORE = 0.5
 # A manual contact (override file) replaces the detected one within this.
 OVERRIDE_TOLERANCE_S = 0.3
+# A hit marked this far from the detected contact means the tool followed another
+# movement, so the swing's start and end are found again around the hit. The
+# wrist's peak speed is then read within the same distance of the hit; tracked
+# hits were 12-45 ms from the peak.
+HIT_PEAK_S = 0.15
+# A hand-marked hit counts as measured only if the run's contact is this close:
+# under one frame at 240 fps.
+HIT_MATCH_S = 0.004
 # Overlapping windows are merged into one request while the union stays
 # within CHUNK_FRAMES, so no frame is billed twice.
 

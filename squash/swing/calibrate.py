@@ -19,7 +19,11 @@ Labels (``swing label`` writes a page that produces this file)::
 
     {"labeller": "coach", "name": "…", "rubric": "squash_canada_drive@1",
      "swings": [{"contact": 12.345, "good_rep": false,
-                 "verdicts": {"racket_preparation": "meets", …}}]}
+                 "hit": 12.381, "verdicts": {"racket_preparation": "meets", …}}]}
+
+``hit`` is the real time of the hit, marked by hand (optional). The run must
+have been analyzed at those hits (``swing analyze --contacts labels.json``),
+or its measurements belong to the wrong frame.
 """
 
 from __future__ import annotations
@@ -32,7 +36,7 @@ from pathlib import Path
 import numpy as np
 
 from . import config as cfg
-from .rubric import (CANNOT, MEETS, NEEDS_WORK, Rubric, calibration_path, geometry_verdict,
+from .rubric import (CANNOT, ESTIMATED, MARKED, MEETS, NEEDS_WORK, Rubric, calibration_path, geometry_verdict,
                      vision_verdict)
 from .score import match
 
@@ -55,7 +59,7 @@ class Example:
 
 
 def load_labels(path: Path) -> dict:
-    blob = json.loads(Path(path).read_text())
+    blob = json.loads(Path(path).read_text(encoding="utf-8"))
     for s in blob.get("swings", []):
         bad = {k: v for k, v in (s.get("verdicts") or {}).items()
                if v not in (MEETS, NEEDS_WORK, CANNOT, None)}
@@ -67,22 +71,28 @@ def load_labels(path: Path) -> dict:
 
 def examples(run_dir: Path, labels_path: Path, *, setup: dict, rubric: Rubric) -> list[Example]:
     """Labelled swings matched to a run's detected swings by contact time."""
-    run = json.loads((Path(run_dir) / "run.json").read_text())
+    run = json.loads((Path(run_dir) / "run.json").read_text(encoding="utf-8"))
     cap = run["capture"]
     if (cap["view"], cap["hand"], cap["stroke"]) != (setup["view"], setup["hand"],
                                                     setup["stroke"]):
         raise CalibrationError(f"{run_dir} was filmed as {cap['view']}/{cap['hand']}/"
                                f"{cap['stroke']}, not the setup being calibrated")
-    doc = json.loads((Path(run_dir) / "swings.json").read_text())
+    doc = json.loads((Path(run_dir) / "swings.json").read_text(encoding="utf-8"))
     labels = load_labels(labels_path)
     if labels.get("rubric") not in (None, rubric.key):
         raise CalibrationError(f"{labels_path} labels {labels['rubric']}, not {rubric.key}")
     detected = {s["events"]["contact"]: s for s in doc["swings"]
                 if s.get("events") and s["candidate"]["status"] != "rejected"}
-    labelled = {float(s["contact"]): s for s in labels.get("swings", [])}
+    labelled = {float(s["hit"] if s.get("hit") is not None else s["contact"]): s
+                for s in labels.get("swings", [])}
     out = []
     for d, lab in match(sorted(detected), sorted(labelled)):
         s, ls = detected[d], labelled[lab]
+        if ls.get("hit") is not None and abs(d - lab) > cfg.HIT_MATCH_S:
+            raise CalibrationError(
+                f"{labels_path} marks a hit at {lab:.3f} s, but {run_dir} was measured at "
+                f"{d:.3f} s. Run the same swing analyze command again with "
+                f"--contacts {labels_path}, then calibrate on the new run folder")
         out.append(Example(source=Path(run_dir).name, contact=d,
                            good_rep=bool(ls.get("good_rep")),
                            labeller=labels.get("labeller", "unknown"),
@@ -95,6 +105,12 @@ def _usable(ex: Example, feature: str) -> float | None:
     f = ex.features.get(feature) or {}
     v, c = f.get("value"), f.get("confidence") or 0
     return None if v is None or c < cfg.METRIC_MIN_CONFIDENCE else float(v)
+
+
+def _basis(ex: Example, feature: str) -> str | None:
+    """How this swing's contact was found, or None if the feature isn't taken there."""
+    f = ex.features.get(feature) or {}
+    return f.get("contact_basis", ESTIMATED) if f.get("frame") == "contact" else None
 
 
 def fit_threshold(values: np.ndarray, meets: np.ndarray) -> dict:
@@ -143,8 +159,13 @@ def calibrate(rubric: Rubric, train: list[Example], heldout: list[Example], *,
         entry: dict = {}
         g = check.get("geometry")
         if g:
+            # Marked and estimated hits don't mix. Any marked training swing means
+            # the check is learned, and tested, on marked swings only.
+            bases = {_basis(ex, g["feature"]) for ex in train}
+            basis = MARKED if MARKED in bases else ESTIMATED if ESTIMATED in bases else None
             rows = [(v, ex.verdicts[cid] == MEETS, ex.good_rep) for ex in train
                     if ex.verdicts.get(cid) in (MEETS, NEEDS_WORK)
+                    and _basis(ex, g["feature"]) == basis
                     and (v := _usable(ex, g["feature"])) is not None]
             n_meets = sum(1 for _, m, _ in rows if m)
             n_needs = len(rows) - n_meets
@@ -161,11 +182,14 @@ def calibrate(rubric: Rubric, train: list[Example], heldout: list[Example], *,
                 fit = (fit_threshold(vals, meets) if g["rule"] == "threshold"
                        else fit_band(vals, meets, good))
                 pairs = [(geometry_verdict(_usable(ex, g["feature"]), fit),
-                          ex.verdicts.get(cid, CANNOT)) for ex in heldout]
+                          ex.verdicts.get(cid, CANNOT)) for ex in heldout
+                         if _basis(ex, g["feature"]) == basis]
                 n, agree = _agreement(pairs)
                 entry["geometry"] = {"feature": g["feature"], **fit, "train_n": len(rows),
                                      "heldout_n": n, "heldout_agreement": agree,
                                      "reliable": _reliable(n, agree)}
+            if basis is not None:
+                entry["geometry"]["contact_basis"] = basis
         v = check.get("vision")
         if v:
             pairs = []
