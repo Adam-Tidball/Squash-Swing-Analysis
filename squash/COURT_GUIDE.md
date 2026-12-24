@@ -50,6 +50,8 @@ Then, on court, use the **Slo-mo** mode.
   through the back glass and use `--view back`.
 - **Keep your whole body in frame**, from feet to the top of the racket, with
   some space around you. Be the only person in the picture.
+- **Leave extra space in front of you**, on the side the ball comes from. The
+  tool times the hit by following the ball in, so it has to see it arrive.
 - **Hit forehand drives only**, 8 to 10 in a clip. Leave **2 seconds or more
   between hits**: swings less than a second apart get missed.
 - **Keep clips to about 30 seconds.** Film several short ones, not one long one.
@@ -78,10 +80,11 @@ swing analyze IMG_1234.MOV --stroke forehand --view side --hand right --open
 ```
 
 Instead of typing the file name, you can drag the clip into the window. Use `--hand left` if you're left-handed. The first run downloads the pose
-model (31 MB). The report opens in your browser at the end. It is free, and
+model (31 MB) and the racket model (79 MB). The report opens in your browser at the end. It is free, and
 nothing is uploaded. Tracking is slow. A 10-second
 clip took 6 minutes on a small 4-core server, so allow 10 to 15 minutes for 30
-seconds with 10 hits. A recent laptop should be quicker. It shows the time left.
+seconds with 10 hits. A recent laptop should be quicker. It shows the time left. Following the ball then
+adds up to 20 seconds a hit; `--no-ball` skips it.
 
 If it takes too long, `--trim 10` analyzes only the first 10 seconds.
 Running the same clip again reuses the tracking and is quick.
@@ -91,12 +94,15 @@ Running the same clip again reuses the tracking and is quick.
 | | |
 |---|---|
 | **Use it for** | Watching each swing slowed down with your skeleton drawn on. Front knee angle and trunk lean. How repeatable your swings are, and which ones differ. |
-| **Treat with care** | Whether it found every swing. On 9 online clips it found 31 of 35, and 31 of its 33 detections were real. Stride length can be off too. |
-| **Don't rely on yet** | Elbow angle and contact point, until you mark the hits (below). |
+| **Treat with care** | The racket note: it looks for a low racket in the backswing, and is sometimes wrong. The blue ball path and pink racket box on each swing clip show what it saw. Whether it found every swing. On 9 online clips it found 31 of 35, and 31 of its 33 detections were real. Stride length can be off too. |
+| **Don't rely on yet** | Elbow angle and contact point, until you mark the hits (below). Hits timed by the ball are closer than the rest, but often it can't follow the ball and says so. |
 | **Can't do yet** | Say whether your technique is good or needs work. Every check says "Can't assess" until it has learned from about 40 labelled drives. It doesn't compare sessions either. |
 
 This has been tested on online clips, including two converted to look like
 iPhone 240 fps files, but not on a real one. Your first clip is that test.
+
+**Set this up before 23 December's update?** Run the `pip install` line from
+step 1 again. The racket finder needs one more package.
 
 ## 6. Mark the hits and label (after the session)
 

@@ -202,10 +202,14 @@ def f_wrist_above_shoulder_at_finish(pt, ev, hand, unit):
     return v, c, "finish", t
 
 
-# How the contact frame a feature was measured at was found. The estimate runs
-# 12-45 ms early, enough to move the elbow by tens of degrees, so values from the
-# two must never be compared (see findings/2026-12-22-slow-motion-contact.md).
-MARKED, ESTIMATED = "marked", "estimated"
+# How the contact frame a feature was measured at was found. The wrist's estimate
+# runs 12-45 ms early, enough to move the elbow by tens of degrees, and the ball's
+# path a little early, so values from different ones must never be compared
+# (see findings/2026-12-22-slow-motion-contact.md and 2026-12-23-ball-and-racket.md).
+MARKED, BALL, ESTIMATED = "marked", "ball", "estimated"
+BASIS_OF = {"manual": MARKED, "ball_path": BALL}       # anything else is the wrist's estimate
+BASIS_WORDS = {MARKED: "marked by hand", BALL: "timed by the ball",
+               ESTIMATED: "estimated from the wrist"}
 
 FEATURES = {
     "wrist_above_shoulder_at_backswing": f_wrist_above_shoulder_at_backswing,
@@ -234,8 +238,7 @@ def features(pt: PlayerTrack, ev: SwingEvents, *, hand: str) -> dict[str, dict]:
                      "confidence": round(float(conf), 3), "frame": frame,
                      "time": None if t is None else round(float(t), 5)}
         if frame == "contact":
-            out[name]["contact_basis"] = (MARKED if ev.contact_source == "manual"
-                                          else ESTIMATED)
+            out[name]["contact_basis"] = BASIS_OF.get(ev.contact_source, ESTIMATED)
     return out
 
 
@@ -285,9 +288,11 @@ def _basis_mismatch(feature: dict, cal: dict | None) -> str | None:
     if learned == basis:
         return None
     if learned == MARKED:
-        return ("learned from hand-marked hits, and this swing's hit is estimated; mark it "
-                "on the labelling page and analyze again with --contacts")
-    return "learned from estimated hits, and this swing's hit is marked by hand"
+        return ("learned from hand-marked hits, and this swing's hit is "
+                f"{BASIS_WORDS[basis]}; mark it on the labelling page and analyze again "
+                "with --contacts")
+    return (f"learned from hits {BASIS_WORDS[learned]}, and this swing's hit is "
+            f"{BASIS_WORDS[basis]}")
 
 
 def assess(rubric: Rubric, feats: dict, vision: dict, calibration: dict | None, *,

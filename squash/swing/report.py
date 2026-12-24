@@ -188,6 +188,8 @@ def build(*, run: dict, doc: dict, curves: dict[int, dict], files: dict) -> str:
     parts.append("<h2>Technique priorities</h2>")
     parts.extend(_priorities(doc, by_id, files))
 
+    parts.extend(_racket(accepted, files))
+
     parts.append("<h2>Session medians</h2>")
     meds, sds, counts = (session.get("medians") or {}, session.get("consistency_sd") or {},
                          session.get("counts") or {})
@@ -204,8 +206,8 @@ def build(*, run: dict, doc: dict, curves: dict[int, dict], files: dict) -> str:
                      f"{rows}</table></div>")
         if guessed and any(k in NEEDS_MARKED_HIT for k in meds):
             parts.append('<div class="warn">† Don\'t rely on these yet. They depend on the exact '
-                         "moment of the hit, which the tool guesses a few hundredths of a second "
-                         "early. Mark the hits with <code>swing label</code> and measure again to "
+                         "moment of the hit, which the tool guesses, often a few hundredths of a "
+                         "second early. Mark the hits with <code>swing label</code> and measure again to "
                          "use them.</div>")
         spread = session.get("wrist_path_spread")
         if spread is not None:
@@ -271,9 +273,11 @@ def build(*, run: dict, doc: dict, curves: dict[int, dict], files: dict) -> str:
         link = f'<a href="{_e(clip)}">clip</a>' if clip else ""
         rows.append(f"<tr><td>#{s['id']}</td><td>{_e(s['candidate']['status'])}</td>"
                     f"<td class='num'>{_num(ev['contact'], 3) if ev else '—'}</td>"
+                    f"<td>{_e(_timed_by(s))}</td>"
                     f"<td>{_e(_brief(ms))}</td><td>{link}</td>"
                     f"<td class='low'>{_e('; '.join(flags))}</td></tr>")
     parts.append('<div class="scroll"><table><tr><th>Swing</th><th>Status</th><th>Contact (s)</th>'
+                 '<th>Timed by</th>'
                  f"<th>Measures</th><th></th><th>Notes</th></tr>{''.join(rows)}</table></div>")
 
     parts.append("<h2>Data quality</h2>")
@@ -289,8 +293,9 @@ def build(*, run: dict, doc: dict, curves: dict[int, dict], files: dict) -> str:
         parts.append(f'<div class="warn">{doc["counts"]["uncertain"]} swing(s) are uncertain '
                      "(the wrist was poorly seen) and are not in the session figures.</div>")
     parts.append('<div class="note">The rotation proxy is always low confidence: apparent '
-                 "shoulder and hip width in 2D mixes turning with camera angle. Contact is the "
-                 "peak-wrist-speed proxy unless a manual contact was given.</div>")
+                 "shoulder and hip width in 2D mixes turning with camera angle. Contact is where "
+                 "the ball's path ends when it could be followed, and otherwise the wrist's "
+                 "fastest moment, unless you marked the hit.</div>")
     if files.get("annotated"):
         parts.append(f'<p><a href="{_e(files["annotated"])}">Annotated video of the whole clip</a>'
                      "</p>")
@@ -299,6 +304,41 @@ def build(*, run: dict, doc: dict, curves: dict[int, dict], files: dict) -> str:
             "<meta name='viewport' content='width=device-width, initial-scale=1'>"
             f"<title>Swing report</title><style>{CSS}</style></head><body><main>"
             + "".join(parts) + "</main></body></html>")
+
+
+TIMED_BY = {"manual": "you", "ball_path": "ball"}
+
+
+def _timed_by(swing: dict) -> str:
+    """How the hit was timed, and why not by the ball when it was looked for."""
+    ev, path = swing.get("events"), swing.get("ball") or {}
+    if not ev:
+        return "—"
+    by = TIMED_BY.get(ev.get("contact_source"), "wrist")
+    return f"{by} (ball: {path['reason']})" if by == "wrist" and path.get("reason") else by
+
+
+def _racket(accepted: list[dict], files: dict) -> list[str]:
+    """What the racket was seen doing at the top of the backswing."""
+    seen = [s for s in accepted if s.get("racket")]
+    if not seen:
+        return []
+    of = {k: [s["id"] for s in seen if s["racket"]["status"] == k] for k in ("up", "low")}
+
+    def link(sid: int) -> str:
+        clip = files.get("clips", {}).get(sid)
+        return f'<a href="{_e(clip)}">#{sid}</a>' if clip else f"#{sid}"
+
+    many = "1 swing" if len(seen) == 1 else f"{len(seen)} swings"
+    unsure = len(seen) - len(of["up"]) - len(of["low"])
+    low = (f"Looked low in {len(of['low'])}, worth checking in the clips: "
+           f"{', '.join(link(i) for i in of['low'])}." if of["low"] else "None looked low.")
+    return ["<h2>Racket in the backswing</h2>",
+            f'<div class="note">Of {many}, the racket was above the shoulder in '
+            f"{len(of['up'])}. {low} Can't tell in {unsure}."
+            '<p class="meta">This is a pointer for your own eye, not a verdict. On 46 online '
+            "backswings it was set on, it caught 7 of the 9 low rackets and wrongly flagged 2 "
+            "of the 37 high ones. The swing clips show a box where it saw the racket.</p></div>"]
 
 
 VERDICT_WORDS = {"meets": "Meets", "needs_work": "Needs work", "cannot_assess": "Can't assess"}

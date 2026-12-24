@@ -24,7 +24,8 @@ import webbrowser
 from dataclasses import asdict
 from pathlib import Path
 
-from . import backends, calibrate, checks, labelling, pipeline, render, report, sound, vision
+from . import (backends, calibrate, checks, follow, labelling, pipeline, racket, render, report,
+               sound, vision)
 from .assess import Assessor
 from . import config as cfg
 from .events import load_overrides
@@ -71,6 +72,8 @@ def _request(args, backend_kwargs: dict) -> dict:
         "contacts": None if args.contacts is None else str(args.contacts),
         "coarse_only": args.coarse_only,
         "render": not args.no_render,
+        "ball": not args.no_ball,
+        "racket": not args.no_racket,
         "vision": args.vision,
         "max_vision_reads": args.max_vision_reads,
         "rubric": str(args.rubric),
@@ -240,6 +243,7 @@ def cmd_analyze(args) -> int:
     else:
         status = "candidates_only"
 
+    balls, rackets = _follow(args, windows, events, tracks, cache_dir)
     manual = load_overrides(args.contacts) if args.contacts else []
     assessor = Assessor(
         rubric=rubric, calibration=calibration,
@@ -251,13 +255,14 @@ def cmd_analyze(args) -> int:
         doc, curves = pipeline.finish(candidates, info, events, coarse=coarse,
                                       windows=windows, overrides=manual, tracks=tracks,
                                       hand=args.hand, min_score=args.min_score,
-                                      assessor=assessor)
+                                      assessor=assessor, balls=balls, rackets=rackets)
     except Exception as exc:            # noqa: BLE001 (assessment must not lose the swings)
         print(f"assessment failed, swings kept without verdicts: {type(exc).__name__}: {exc}",
               file=sys.stderr)
         doc, curves = pipeline.finish(candidates, info, events, coarse=coarse,
                                       windows=windows, overrides=manual, tracks=tracks,
-                                      hand=args.hand, min_score=args.min_score)
+                                      hand=args.hand, min_score=args.min_score,
+                                      balls=balls, rackets=rackets)
     (run_dir / "swings.json").write_text(json.dumps(doc, indent=2))
     _print_swings(doc)
     if doc["unused_overrides"]:
@@ -277,7 +282,7 @@ def cmd_analyze(args) -> int:
     if not args.no_render:
         try:
             files = _render(run_dir, source, renditions, coarse, doc, windows, tracks,
-                            hand=args.hand, fps=coarse_fps)
+                            hand=args.hand, fps=coarse_fps, balls=balls, rackets=rackets)
         except Exception as exc:        # noqa: BLE001 (rendering must not lose the run)
             print(f"rendering failed, report has no videos: {type(exc).__name__}: {exc}",
                   file=sys.stderr)
@@ -291,8 +296,43 @@ def cmd_analyze(args) -> int:
     return code
 
 
+def _follow(args, windows, events: dict, tracks: dict, cache_dir) -> tuple[dict, dict]:
+    """Ball paths and racket looks by swing, with contacts moved to the ball's (in place).
+
+    Neither may stop a run: whatever fails here, the wrist's estimates still stand.
+    """
+    balls, rackets = {}, {}
+    if not windows or args.backend == "fake":       # fake poses match no real picture
+        return balls, rackets
+    where = {"hand": args.hand, "cache_dir": cache_dir, "reuse": not args.no_reuse}
+    if not args.no_ball:
+        try:
+            print("following the ball …", flush=True)
+            balls = follow.follow_balls(windows, events, tracks, **where)
+            follow.time_by_ball(events, tracks, balls, hand=args.hand, min_score=args.min_score)
+            seen = sum(b.status == "seen" for b in balls.values())
+            print(f"ball: timed {seen} of {len(balls)} hits; the rest use the wrist's estimate")
+        except Exception as exc:        # noqa: BLE001
+            print(f"ball not followed: {type(exc).__name__}: {exc}", file=sys.stderr)
+            balls = {}
+    if not args.no_racket:
+        try:
+            finder = racket.RacketFinder()
+            finder.check_ready()
+            print("looking for the racket …", flush=True)
+            rackets = follow.watch_rackets(windows, events, tracks, finder=finder, **where)
+            n = {k: sum(r.status == k for r in rackets.values())
+                 for k in (racket.UP, racket.LOW, racket.CANT_TELL)}
+            print(f"racket at the top of the backswing: up in {n[racket.UP]}, low in "
+                  f"{n[racket.LOW]}, can't tell in {n[racket.CANT_TELL]}")
+        except Exception as exc:        # noqa: BLE001
+            print(f"racket not looked for: {type(exc).__name__}: {exc}", file=sys.stderr)
+            rackets = {}
+    return balls, rackets
+
+
 def _render(run_dir: Path, source, renditions, coarse, doc: dict, windows, tracks: dict, *,
-            hand: str, fps: float) -> dict:
+            hand: str, fps: float, balls: dict, rackets: dict) -> dict:
     """Annotated video, per-swing clips and contact sheet; returns their relative paths."""
     files: dict = {"clips": {}}
     video = run_dir / f"{source.path.stem}_annotated.mp4"
@@ -307,7 +347,8 @@ def _render(run_dir: Path, source, renditions, coarse, doc: dict, windows, track
             continue
         clip = run_dir / "swings" / f"{s['id']:02d}.mp4"
         if render.swing_clip(window_of[i].rendition, tracks[i], s["events"], clip,
-                             swing_id=s["id"], hand=hand, metrics=s.get("metrics")):
+                             swing_id=s["id"], hand=hand, metrics=s.get("metrics"),
+                             ball=balls.get(i), racket=rackets.get(i)):
             files["clips"][s["id"]] = f"swings/{clip.name}"
         sheet_items.append({"id": s["id"], "rendition": window_of[i].rendition,
                             "track": tracks[i], "contact": s["events"]["contact"]})
@@ -484,6 +525,10 @@ def parser() -> argparse.ArgumentParser:
     a.add_argument("--open", action="store_true", help="open the report in the browser at the end")
     a.add_argument("--no-render", action="store_true",
                    help="skip the videos and contact sheet (report.html is still written)")
+    a.add_argument("--no-ball", action="store_true",
+                   help="don't follow the ball; time every hit from the wrist")
+    a.add_argument("--no-racket", action="store_true",
+                   help="don't look for the racket in the backswing")
     a.add_argument("--vision", choices=("none", "typesafe", "fake"), default="none",
                    help="vision reads of the racket on key frames (FR-16; default none)")
     a.add_argument("--max-vision-reads", type=int,

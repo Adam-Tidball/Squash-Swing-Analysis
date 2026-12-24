@@ -11,7 +11,6 @@ BlazePose's 33 landmarks map onto COCO-17; ``visibility`` becomes
 
 from __future__ import annotations
 
-import hashlib
 import os
 import sys
 import tempfile
@@ -22,6 +21,7 @@ from pathlib import Path
 import numpy as np
 
 from .. import config as cfg
+from ..download import fetch
 from ..ingest import Rendition
 from ..upstream.skeleton import KPT_NAMES
 from .base import file_digest
@@ -46,23 +46,8 @@ def landmarks_to_item(frame_id: int, track: int, lms) -> dict:
 
 
 def download_model(path: Path) -> None:
-    """Fetch the default model once, and keep it only if its hash is right."""
-    import httpx            # brings its own certificates, unlike urllib on a Mac
-
-    print("downloading the pose model (31 MB, first run only) …", flush=True)
-    try:
-        r = httpx.get(cfg.MEDIAPIPE_MODEL_URL, timeout=300, follow_redirects=True)
-        r.raise_for_status()
-    except httpx.HTTPError as exc:
-        raise RuntimeError(
-            f"could not download the pose model ({type(exc).__name__}). Check the internet "
-            f"connection, or save {cfg.MEDIAPIPE_MODEL_URL} as {path}") from exc
-    if hashlib.sha256(r.content).hexdigest() != cfg.MEDIAPIPE_MODEL_SHA256:
-        raise RuntimeError("the downloaded pose model is damaged or has changed; try again")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".partial")
-    tmp.write_bytes(r.content)
-    tmp.replace(path)
+    fetch(cfg.MEDIAPIPE_MODEL_URL, cfg.MEDIAPIPE_MODEL_SHA256, path, what="pose model",
+          size="31 MB")
 
 
 class QuietStderr:
