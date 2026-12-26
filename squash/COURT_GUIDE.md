@@ -109,7 +109,8 @@ step 1 again. The racket finder needs one more package.
 **Only the hits:** use the player at the top of the report. Step to the frame
 where the ball meets the strings and press **This is the hit**. If the skeleton
 is off on that frame, tick **Correct the labels** and drag the points into place.
-Then press **Download corrections** and run the command it shows.
+The table under the video shows what moved. To update the rest of the report,
+press **Download corrections** and run the command it shows.
 
 **The hits and your verdicts on technique:** use the labelling page.
 

@@ -129,3 +129,9 @@ def test_a_run_measures_from_the_corrections_and_hands_them_on(tmp_path, monkeyp
     assert "Corrected by hand: 1 skeleton point" in (folder / "report.html").read_text()
     assert kept[1]["fixes"]["points"] == [[frame, "right_elbow", 0.1, 0.1]]
     assert kept[1]["xy"][frame] == kept[0]["xy"][frame]     # so that undo has something to go to
+    # The page can say how far a marked hit moved, and that the rest of the report is older.
+    for data, doc in zip(kept, (first, second), strict=True):
+        assert data["swings"][0]["guess"] == doc["swings"][0]["events"]["contact"]
+        assert data["swings"][0]["angles"][0][0] == round(
+            doc["swings"][0]["metrics"][key]["value"], 1)
+    assert (folder / "report.html").read_text().count('class="stale warn" hidden') == 3

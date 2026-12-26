@@ -31,6 +31,9 @@ from .upstream.skeleton import INDEX as J
 JOINTS = [f"{side}_{part}" for part in ("shoulder", "elbow", "wrist", "hip", "knee", "ankle")
           for side in ("left", "right")]
 
+# Measured again in the page as soon as a hit or a point is corrected, in this order.
+ANGLES = ("elbow_angle_at_contact", "front_knee_angle_at_contact", "trunk_lean_at_contact")
+
 
 # ── the video ────────────────────────────────────────────────────────────────
 def make_video(source: Source, out: Path, *, start: float = 0.0,
@@ -126,6 +129,9 @@ def build(times: np.ndarray, *, video: str, width: int, height: int, coarse: Pla
             "id": s["id"], "status": s["candidate"]["status"], "contact": ev["contact"],
             "start": ev.get("start"), "top": ev.get("backswing_top"), "end": ev.get("end"),
             "by": ev.get("contact_source", "wrist_peak"), "measures": brief(s.get("metrics") or {}),
+            "guess": ev.get("detected_contact") if ev.get("detected_contact") is not None
+                     else ev["contact"],
+            "angles": [_shown((s.get("metrics") or {}).get(name)) for name in ANGLES],
             "ball": [] if ball is None else
                     [[round(float(t), 4), *_round(p / size)]
                      for t, p in zip(ball.times, ball.xy, strict=True)],
@@ -150,6 +156,13 @@ def build(times: np.ndarray, *, video: str, width: int, height: int, coarse: Pla
             "trail_s": cfg.TRAIL_S, "swings": swings}
 
 
+def _shown(metric: dict | None) -> list | None:
+    """``[value, whether it is trusted]`` for the page's table of hits."""
+    if not metric or metric.get("value") is None:
+        return None
+    return [round(float(metric["value"]), 1), not metric.get("low_confidence")]
+
+
 def _round(values) -> list[float | None]:
     return [round(float(v), 4) if np.isfinite(v) else None for v in values]
 
@@ -172,14 +185,27 @@ def again_command(run: dict) -> str:
 
 # ── the page ─────────────────────────────────────────────────────────────────
 CSS = """
-.player { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px; }
+.player { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px;
+          --good:#15803d; --good-fg:#166534; --good-bg:#e3f5e8; }
+@media (prefers-color-scheme: dark) { .player { --good-fg:#86efac; --good-bg:#16301f; } }
 .player .stage { position:relative; margin:0 auto; background:#000; border-radius:6px;
                  overflow:hidden; }
 .player video { display:block; width:100%; height:100%; border-radius:0; }
 .player canvas { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
 .player.fixing canvas { pointer-events:auto; touch-action:none; }
 .player.fixing .stage { outline:3px solid var(--accent); }
-.player .line button { touch-action:none; }
+.player .line button { touch-action:none; display:flex; align-items:center; justify-content:center;
+                       line-height:1; }
+.player button:disabled { opacity:.55; cursor:default; }
+.player button.done, .player button.done:disabled { background:var(--good); border-color:var(--good);
+                                                    color:#fff; opacity:1; }
+.player .said { margin-top:10px; padding:8px 12px; border-radius:6px; background:var(--good-bg);
+                color:var(--good-fg); font-weight:600; }
+.player .hits { margin-top:14px; } .player .hits tr[data-go] { cursor:pointer; }
+.player .hits tr.yours td:nth-child(3) { color:var(--good-fg); font-weight:600; }
+.player .was { color:var(--muted); text-decoration:line-through; margin-right:6px; }
+.player .next { margin-top:12px; padding:12px; border:2px solid var(--good); border-radius:8px; }
+.player .next strong { display:block; }
 .player .row { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-top:10px; }
 .player .row label { display:inline-flex; gap:5px; align-items:center; margin-right:10px; }
 .player .line { position:relative; height:22px; margin-top:10px; }
@@ -192,7 +218,7 @@ CSS = """
 .player select { font:inherit; padding:5px; }
 .player .now { min-height:3em; margin-top:8px; font-variant-numeric:tabular-nums; }
 .player .row .meta { margin:0; }
-.player code { display:block; overflow-x:auto; white-space:pre; padding:8px; margin-top:4px;
+.player code { display:block; white-space:pre-wrap; overflow-wrap:anywhere; padding:8px; margin-top:4px;
                background:var(--bg); border:1px solid var(--line); border-radius:6px; }
 """
 
@@ -223,6 +249,7 @@ SCRIPT = r"""
   const E = {marks: {}, points: {}, rackets: {}};
   for (const [f, n, x, y] of D.fixes.points) (E.points[f] ??= {})[n] = [x, y];
   for (const [f, box] of D.fixes.rackets) E.rackets[f] = box;
+  const reported = JSON.stringify(E);               // what this report was measured with
   try { Object.assign(E, JSON.parse(localStorage.getItem(key)) || {}); } catch (e) { /* start clean */ }
   const marks = E.marks;
   let past = [];                                    // for Undo: the state before each change
@@ -328,7 +355,7 @@ SCRIPT = r"""
       if (p) { g.strokeStyle = HIT; g.lineWidth = 3 * u; g.setLineDash(guess ? [6 * u, 6 * u] : []);
                g.beginPath(); g.arc(p[0], p[1], 22 * u, 0, 7); g.stroke(); g.setLineDash([]); }
     }
-    const phase = !near ? '' : isHit ? (guess ? 'HIT? (the tool\'s guess)' : 'HIT') :
+    const phase = !near ? '' : isHit ? (guess ? 'HIT? (the tool\'s guess)' : byHand(s) ? 'HIT (marked by you)' : 'HIT') :
       t > hitOf(s) ? 'follow-through' : s.start !== null && t < s.start ? 'before the swing' :
       s.top !== null && i === nearest(s.top) ? 'top of the backswing' :
       s.top !== null && t <= s.top ? 'backswing' : 'forward swing';
@@ -337,15 +364,63 @@ SCRIPT = r"""
     if (wanted === null) slider.value = i;
     $('.where').textContent = 'Frame ' + (i + 1) + ' of ' + (last + 1) + ', ' + t.toFixed(3) + ' s'
       + (D.xy[i] && !D.posed[i] && !E.points[i] ? '. Skeleton filled in between tracked frames' : '');
-    $('.about').textContent = near ? 'Swing ' + s.id + ' at the ' +
-      (s.by === 'manual' ? 'marked hit' : 'tool\'s hit') + ': ' + s.measures : '';
-    $('.mark').disabled = !near;
-    $('.mark').textContent = near ? 'This is the hit in swing ' + s.id : 'This is the hit';
+    $('.about').textContent = !near ? '' : changed(s) ?
+      'Swing ' + s.id + ' at your hit: ' + NAMES.map((n, k) => n + ' ' + words(measured(s)[k])).join(', ') :
+      'Swing ' + s.id + ' at ' + (byHand(s) ? 'your hit' : 'the tool\'s hit') + ': ' + s.measures;
+    const here = isHit && byHand(s);
+    $('.mark').disabled = !near || here; $('.mark').classList.toggle('done', here);
+    $('.mark').textContent = !near ? 'This is the hit' : here ? '✓ Hit marked for swing ' + s.id :
+      byHand(s) ? 'Move swing ' + s.id + '\'s hit here' : 'This is the hit in swing ' + s.id;
     $('.clear').hidden = !(near && marks[s.id] !== undefined);
     $('.box-add').hidden = !!racketAt(i); $('.box-drop').hidden = !racketAt(i);
     $('.to-top').disabled = !near || s.top === null;
     $('.reset').disabled = !(E.points[i] || i in E.rackets); $('.undo').disabled = !past.length;
     status();
+  }
+
+  // ── measured in the page, from the corrected hit and points ──
+  const NAMES = ['elbow', 'front knee', 'trunk'];
+  const words = m => m ? Math.round(m[0]) + '°' + (m[1] ? '' : '*') : '—';
+  const pointsAt = (from, f) => JSON.stringify(from.points[f] || {});
+  const before = JSON.parse(reported);
+  const changed = s => { const f = nearest(hitOf(s));
+    return marks[s.id] !== undefined || pointsAt(E, f) !== pointsAt(before, f); };
+  function measured(s) {
+    if (!changed(s)) return s.angles;
+    const f = nearest(hitOf(s));
+    const p = n => { const q = place(f, n); return q && [q[0] * D.width, q[1] * D.height]; };
+    const seen = n => !!(E.points[f] && E.points[f][n]) || Math.floor(D.sure[f] / 2 ** at[n]) % 2 === 1;
+    const bend = names => { const [a, b, c] = names.map(p); if (!a || !b || !c) return null;
+      const u = [a[0] - b[0], a[1] - b[1]], v = [c[0] - b[0], c[1] - b[1]];
+      const cos = (u[0] * v[0] + u[1] * v[1]) / (Math.hypot(...u) * Math.hypot(...v));
+      return [Math.acos(Math.max(-1, Math.min(1, cos))) * 180 / Math.PI, names.every(seen)]; };
+    const knees = ['left', 'right'].map(d => bend([d + '_hip', d + '_knee', d + '_ankle'])).filter(Boolean);
+    const body = ['left_hip', 'right_hip', 'left_shoulder', 'right_shoulder'], q = body.map(p);
+    return [bend(['_shoulder', '_elbow', '_wrist'].map(n => D.hand + n)),
+      knees.length ? knees.reduce((a, b) => b[0] < a[0] ? b : a) : null,
+      q.every(Boolean) ? [Math.atan2(Math.abs(q[2][0] + q[3][0] - q[0][0] - q[1][0]),
+        q[0][1] + q[1][1] - q[2][1] - q[3][1]) * 180 / Math.PI, body.every(seen)] : null];
+  }
+  const frames = n => n === 0 ? 'same frame' :
+    Math.abs(n) + (Math.abs(n) === 1 ? ' frame ' : ' frames ') + (n > 0 ? 'later' : 'earlier');
+  const shift = s => nearest(hitOf(s)) - nearest(s.guess);
+
+  function say(text) { $('.said').textContent = '✓ ' + text; $('.said').hidden = false; }
+  function table() {
+    $('.hits tbody').replaceChildren(...D.swings.map(s => {
+      const tr = document.createElement('tr'), now = measured(s);
+      tr.dataset.go = s.id; if (byHand(s)) tr.className = 'yours';
+      const cell = (...kids) => { const td = document.createElement('td'); td.append(...kids); tr.append(td); };
+      const link = document.createElement('a'); link.href = '#swing-' + s.id; link.textContent = '#' + s.id;
+      cell(link); cell(s.guess.toFixed(3) + ' s');
+      cell(byHand(s) ? '✓ ' + hitOf(s).toFixed(3) + ' s' : s.by === 'ball_path' ? 'timed by the ball' : 'not marked yet');
+      cell(byHand(s) ? frames(shift(s)) : '');
+      now.forEach((m, k) => { const was = words(s.angles[k]), is = words(m);
+        if (was === is) return cell(is);
+        const old = document.createElement('span'); old.className = 'was'; old.textContent = was;
+        cell(old, is); });
+      tr.addEventListener('click', e => { if (!e.target.closest('a')) go(nearest(hitOf(s))); });
+      return tr; }));
   }
 
   function status() {
@@ -355,11 +430,18 @@ SCRIPT = r"""
       + (pts ? ', ' + pts + (pts === 1 ? ' point' : ' points') + ' corrected' : '')
       + (boxes ? ', ' + boxes + (boxes === 1 ? ' racket box' : ' racket boxes') + ' corrected' : '');
     $('.save').disabled = !(hits || pts || boxes);
+    const guesses = D.swings.filter(s => !byHand(s) && s.by === 'wrist_peak').length;
+    $('.guesses').hidden = !guesses;
+    $('.guesses b').textContent = guesses === 1 ? '1 hit is still the tool\'s guess.'
+                                                : guesses + ' hits are still the tool\'s guess.';
+    const waiting = JSON.stringify(E) !== reported;
+    $('.next').hidden = !waiting; $('.settled').hidden = waiting || !(hits || pts || boxes);
+    document.querySelectorAll('.stale').forEach(e => { e.hidden = !waiting; });
   }
   function keep() {
     try { localStorage.setItem(key, JSON.stringify(E)); } catch (e) { /* private window */ }
     $('.after').hidden = true;            // the file already saved is now out of date
-    line(); draw(frame);
+    line(); draw(frame); table();
   }
   const remember = () => { past.push(JSON.stringify(E)); if (past.length > 100) past.shift(); };
   const restore = was => { const old = JSON.parse(was);
@@ -433,11 +515,13 @@ SCRIPT = r"""
       const sure = h.joint && ((E.points[frame] && E.points[frame][h.joint])
                                || Math.floor(D.sure[frame] / 2 ** at[h.joint]) % 2 === 1);
       if (!h.joint || sure) return draw(frame);
-      remember(); (E.points[frame] ??= {})[h.joint] = h.from; return keep(); }
+      remember(); (E.points[frame] ??= {})[h.joint] = h.from; keep();
+      return say('Point confirmed on this frame. Saved in this browser.'); }
     const b = E.rackets[frame];                        // a corner dragged past its opposite
     if (!h.joint && b) E.rackets[frame] = [Math.min(b[0], b[2]), Math.min(b[1], b[3]),
                                            Math.max(b[0], b[2]), Math.max(b[1], b[3])];
-    keep(); };
+    keep(); say(h.joint ? h.joint[0].toUpperCase() + h.joint.slice(1).replace('_', ' ')
+      + ' moved on this frame. Saved in this browser.' : 'Racket box changed on this frame. Saved in this browser.'); };
   canvas.addEventListener('pointerup', drop); 
   canvas.addEventListener('pointercancel', () => {
     const undo = held && held.changed; held = null; if (undo) { restore(past.pop()); keep(); } });
@@ -449,12 +533,17 @@ SCRIPT = r"""
     remember(); $('[data-layer=racket]').checked = true;
     const x = Math.min(1 - w, p[0]), y = Math.max(0, p[1] - h);
     E.rackets[frame] = [share(x), share(y), share(x + w), share(y + h)]; keep(); });
-  $('.box-drop').addEventListener('click', () => { remember(); E.rackets[frame] = null; keep(); });
+  $('.box-drop').addEventListener('click', () => { remember(); E.rackets[frame] = null; keep();
+    say('Racket box removed on this frame.'); });
   $('.to-top').addEventListener('click', () => go(nearest(swingAt(D.times[frame]).top)));
   $('.reset').addEventListener('click', () => {
-    remember(); delete E.points[frame]; delete E.rackets[frame]; keep(); });
-  $('.undo').addEventListener('click', () => { if (past.length) { restore(past.pop()); keep(); } });
+    remember(); delete E.points[frame]; delete E.rackets[frame]; keep();
+    say('This frame is back to what the tool found.'); });
+  $('.undo').addEventListener('click', () => { if (past.length) { restore(past.pop()); keep(); say('Last change undone.'); } });
 
+  const said = s => say('Swing ' + s.id + '\'s hit is now ' + hitOf(s).toFixed(3) + ' s ('
+    + (shift(s) ? frames(shift(s)) + ' than the tool\'s guess' : 'the same frame as the tool\'s guess')
+    + '). Saved in this browser.');
   const strip = $('.line');
   function line() {
     strip.replaceChildren(...D.swings.map(s => {
@@ -474,14 +563,16 @@ SCRIPT = r"""
         to = clamp(Math.round((e.clientX - r.left) / r.width * last));
         b.style.left = 'calc(' + 100 * to / Math.max(1, last) + '% - 11px)'; go(to); });
       b.addEventListener('pointerup', () => { from = null;
-        if (to !== null) { remember(); marks[s.id] = D.times[to]; keep(); } });
+        if (to !== null) { remember(); marks[s.id] = D.times[to]; keep(); said(s); } });
       b.addEventListener('pointercancel', () => { from = to = null; line(); });
       b.addEventListener('click', () => go(nearest(hitOf(s)))); return b; }));
   }
   $('.mark').addEventListener('click', () => {
-    video.pause(); remember(); const s = swingAt(D.times[frame]); marks[s.id] = D.times[frame]; keep(); });
+    video.pause(); remember(); const s = swingAt(D.times[frame]); marks[s.id] = D.times[frame]; keep();
+    said(s); });
   $('.clear').addEventListener('click', () => {
-    remember(); delete marks[swingAt(D.times[frame]).id]; keep(); });
+    remember(); const s = swingAt(D.times[frame]); delete marks[s.id]; keep();
+    say('Swing ' + s.id + '\'s mark is removed.'); });
   $('.save').addEventListener('click', () => {
     const out = {labeller: 'player', name: '', rubric: D.rubric, run: D.run,
       swings: D.swings.filter(byHand).map(s =>
@@ -542,7 +633,7 @@ SCRIPT = r"""
     const box = $('.stage').getBoundingClientRect(), r = window.devicePixelRatio || 1;
     canvas.width = Math.round(box.width * r); canvas.height = Math.round(box.height * r); draw(frame); };
   new ResizeObserver(size).observe($('.stage'));
-  line();
+  line(); table();
   const begin = () => { if (!linked()) go(0); };
   if (video.readyState >= 1) begin(); else video.addEventListener('loadedmetadata', begin, {once: true});
   video.addEventListener('error', () => { $('.where').textContent =
@@ -551,13 +642,16 @@ SCRIPT = r"""
 """
 
 
+STALE = ('<div class="stale warn" hidden>Made before the corrections you just marked in the player. '
+         '<a href="#player">Update the report</a>.</div>')
+
+
 def section(data: dict, *, run: dict, rubric: str) -> str:
     """The player as a piece of the report page."""
     blob = {**data, "run": str(run.get("run_id") or ""), "rubric": rubric,
             "again": again_command(run)}
     text = json.dumps(blob, separators=(",", ":")).replace("<", "\\u003c")
     w, h = data["width"], data["height"]
-    guessed = any(s["by"] == "wrist_peak" for s in data["swings"])
     layers = "".join(
         f'<label><input type="checkbox" data-layer="{key}" checked>{name}</label>'
         for key, name in (("skeleton", "Skeleton"), ("racket", "Racket"), ("ball", "Ball"),
@@ -581,13 +675,13 @@ def section(data: dict, *, run: dict, rubric: str) -> str:
         '<button type="button" data-hop="1">Next hit</button></div>'
         f'<div class="row">{layers}</div>'
         '<div class="now"><div class="where"></div><div class="about meta"></div></div>'
-        + ('<div class="warn">The hit frames are guesses, usually early: the tool takes the moment '
-           "the wrist is fastest, and the racket arrives after that. Step to the frame where the "
-           "ball meets the strings and mark it.</div>" if guessed else "")
-        + '<div class="row"><button type="button" class="mark main">This is the hit</button>'
+        '<div class="warn guesses" hidden><b></b> Guesses are usually early: the tool takes the '
+        "moment the wrist is fastest, and the racket arrives after that. Step to the frame where "
+        "the ball meets the strings and mark it.</div>"
+        '<div class="row"><button type="button" class="mark main">This is the hit</button>'
         '<button type="button" class="clear" hidden>Undo this mark</button>'
-        '<button type="button" class="save">Download corrections</button>'
         '<span class="count meta"></span></div>'
+        '<div class="said" role="status" hidden></div>'
         '<div class="row"><label><input type="checkbox" class="fix">Correct the labels</label>'
         '<span class="fixes" hidden><button type="button" class="undo">Undo</button> '
         '<button type="button" class="reset">Reset this frame</button> '
@@ -598,9 +692,18 @@ def section(data: dict, *, run: dict, rubric: str) -> str:
         "already right, so it counts. A change holds "
         "for this frame only. Most measurements are read at the hit, so mark the hit first and "
         "correct that frame. For the racket note, correct the top of the backswing.</p></span></div>"
-        '<div class="after" hidden><p class="meta">Saved. To measure again with your corrections, run '
-        "this from the same folder as before (change the path if your browser saves elsewhere):</p>"
-        "<code></code></div>"
+        '<div class="hits scroll"><table><thead><tr><th>Swing</th><th>Tool\'s guess</th>'
+        "<th>Your hit</th><th>Moved</th><th>Elbow</th><th>Front knee</th><th>Trunk</th></tr></thead>"
+        '<tbody></tbody></table><p class="meta">Angles are read at the hit, and change here as soon '
+        "as you correct it. * means the tool could not see those joints well.</p></div>"
+        '<div class="next" hidden><strong>Your corrections are in this player, but not in the rest '
+        "of the report yet.</strong>To update the medians, charts and contact frames, download "
+        "them and run the command that appears."
+        '<div class="row"><button type="button" class="save main">Download corrections</button></div>'
+        '<div class="after" hidden><p class="meta">Saved. Run this from the same folder as before '
+        "(change the path if your browser saves elsewhere). It opens a new report:</p>"
+        "<code></code></div></div>"
+        '<div class="settled said" hidden>✓ This report was measured with your corrections.</div>'
         '<p class="meta">Keys: left and right arrows step one frame, with Shift ten; space plays '
         "and pauses. The numbered buttons above the slider are your swings: click one to go to its hit, or drag it to move the hit. Faint joints are ones "
         "the tool could not see well.</p></div>"
