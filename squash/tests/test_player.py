@@ -100,7 +100,7 @@ def test_the_report_carries_the_player(clip, tmp_path, monkeypatch):
     run = next((tmp_path / "out").iterdir())
     page = (run / "report.html").read_text()
     assert (run / "player.mp4").is_file() and 'src="player.mp4"' in page
-    assert 'href="#swing-1"' in page and "guesses, usually early" in page
+    assert 'href="#swing-1"' in page and "Guesses are usually early" in page
     data = json.loads(re.search(r'id="player-data">(.*?)</script>', page, re.S)[1])
     assert len(data["times"]) == len(data["xy"]) == len(data["sure"]) == len(data["posed"]) == 360
     doc = json.loads((run / "swings.json").read_text())

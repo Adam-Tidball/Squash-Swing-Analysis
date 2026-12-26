@@ -186,6 +186,7 @@ def build(*, run: dict, doc: dict, curves: dict[int, dict], files: dict) -> str:
                  f'{doc["counts"]["uncertain"]} uncertain, {doc["counts"]["rejected"]} rejected'
                  "</div>")
 
+    stale = player.STALE if files.get("player") else ""
     if files.get("player"):
         parts.append(player.section(files["player"], run=run,
                                     rubric=(doc.get("assessment") or {}).get("rubric") or ""))
@@ -195,7 +196,7 @@ def build(*, run: dict, doc: dict, curves: dict[int, dict], files: dict) -> str:
 
     parts.extend(_racket(accepted, files))
 
-    parts.append("<h2>Session medians</h2>")
+    parts.append("<h2>Session medians</h2>" + stale)
     meds, sds, counts = (session.get("medians") or {}, session.get("consistency_sd") or {},
                          session.get("counts") or {})
     guessed = any(s["events"].get("contact_source") != "manual" for s in accepted)
@@ -256,7 +257,7 @@ def build(*, run: dict, doc: dict, curves: dict[int, dict], files: dict) -> str:
                  "different swings are highlighted.</p>")
 
     if files.get("contact_sheet"):
-        parts.append("<h2>Contact frames</h2>")
+        parts.append("<h2>Contact frames</h2>" + stale)
         if any(s["events"].get("contact_source", "wrist_peak") == "wrist_peak" for s in accepted):
             parts.append('<p class="meta">Frames marked <strong>guess</strong> are where the wrist '
                          "was fastest, usually a few frames before the ball is hit. At the real "
@@ -269,7 +270,7 @@ def build(*, run: dict, doc: dict, curves: dict[int, dict], files: dict) -> str:
         parts.append("<h2>Verdicts by swing, with evidence</h2>")
         parts.append(_verdict_details(doc))
 
-    parts.append("<h2>Every swing</h2>")
+    parts.append("<h2>Every swing</h2>" + stale)
     rows = []
     for s in swings:
         ev, ms = s.get("events"), s.get("metrics") or {}
