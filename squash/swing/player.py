@@ -3,7 +3,8 @@
 ``player.mp4`` is every frame of the analyzed span with nothing drawn on it,
 encoded so a browser can jump to any frame. The skeleton, racket, ball and swing
 labels are data (``build``), drawn over the video by the page (``SCRIPT``), so
-they can be switched off, and later corrected, without encoding anything again.
+they can be switched off, or dragged to where they belong (``swing.corrections``),
+without encoding anything again.
 
 The page works from a file, offline: the data is inside it, because a browser
 won't let a page opened from disk read a file beside it.
@@ -20,6 +21,7 @@ from pathlib import Path
 import numpy as np
 
 from . import config as cfg
+from .corrections import Corrections
 from .ingest import IngestError, Source
 from .timing import video_stream
 from .track import PlayerTrack
@@ -105,9 +107,13 @@ def _nearest(sorted_times: np.ndarray, at: np.ndarray) -> np.ndarray:
 
 def build(times: np.ndarray, *, video: str, width: int, height: int, coarse: PlayerTrack,
           tracks: dict[int, PlayerTrack], doc: dict, balls: dict, rackets: dict, hand: str,
-          brief) -> dict:
-    """Everything the page draws. ``brief(metrics)`` words a swing's measurements."""
-    xy, sure, posed = skeletons(times, coarse, list(tracks.values()))
+          brief, fixes: Corrections | None = None) -> dict:
+    """Everything the page draws. ``brief(metrics)`` words a swing's measurements.
+
+    ``rackets`` are as the tool found them. ``fixes`` go to the page separately, so it
+    can lay them over, let them be undone, and save them again with new ones.
+    """
+    xy, sure, posed = skeletons(times, coarse, [pt.uncorrected or pt for pt in tracks.values()])
     swings = []
     for s in doc["swings"]:
         ev, i = s.get("events"), s["id"] - 1
@@ -126,7 +132,15 @@ def build(times: np.ndarray, *, video: str, width: int, height: int, coarse: Pla
             "racket": [] if racket is None else
                       [[round(float(b["time"]), 4), *_round(np.asarray(b["box"]) / np.tile(size, 2))]
                        for b in racket.boxes]})
-    return {"video": video, "width": width, "height": height, "fps": cfg.CLIP_PLAYBACK_FPS,
+    fixes = fixes or Corrections()
+
+    def row(t: float) -> int:
+        return int(np.argmin(np.abs(times - t)))
+
+    return {"fixes": {"points": [[row(p["time"]), p["joint"], p["x"], p["y"]]
+                                 for p in fixes.points if p["joint"] in JOINTS],
+                      "rackets": [[row(b["time"]), b["box"]] for b in fixes.rackets]},
+            "video": video, "width": width, "height": height, "fps": cfg.CLIP_PLAYBACK_FPS,
             "real_fps": round(1 / float(np.median(np.diff(times))), 3) if times.size > 1 else 0,
             "times": [round(float(t), 5) for t in times], "joints": JOINTS, "hand": hand,
             "posed": posed.astype(int).tolist(),
@@ -163,6 +177,9 @@ CSS = """
                  overflow:hidden; }
 .player video { display:block; width:100%; height:100%; border-radius:0; }
 .player canvas { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+.player.fixing canvas { pointer-events:auto; touch-action:none; }
+.player.fixing .stage { outline:3px solid var(--accent); }
+.player .line button { touch-action:none; }
 .player .row { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-top:10px; }
 .player .row label { display:inline-flex; gap:5px; align-items:center; margin-right:10px; }
 .player .line { position:relative; height:22px; margin-top:10px; }
@@ -200,10 +217,15 @@ SCRIPT = r"""
     return t - D.times[a] <= D.times[b] - t ? a : b;
   };
 
-  // Marked hits, kept in this browser so that closing the page loses nothing.
-  const key = 'swing-hits:' + D.run;
-  let marks = {};
-  try { marks = JSON.parse(localStorage.getItem(key)) || {}; } catch (e) { marks = {}; }
+  // Everything corrected by hand, kept in this browser so that closing the page loses nothing.
+  // points: {frame: {joint: [x, y]}}, rackets: {frame: box, or null for "no racket here"}.
+  const key = 'swing-fixes:' + D.run;
+  const E = {marks: {}, points: {}, rackets: {}};
+  for (const [f, n, x, y] of D.fixes.points) (E.points[f] ??= {})[n] = [x, y];
+  for (const [f, box] of D.fixes.rackets) E.rackets[f] = box;
+  try { Object.assign(E, JSON.parse(localStorage.getItem(key)) || {}); } catch (e) { /* start clean */ }
+  const marks = E.marks;
+  let past = [];                                    // for Undo: the state before each change
   const hitOf = s => marks[s.id] !== undefined ? marks[s.id] : s.contact;
   const byHand = s => marks[s.id] !== undefined || s.by === 'manual';
   const swingAt = t => {
@@ -249,9 +271,11 @@ SCRIPT = r"""
     const isHit = near && i === nearest(hitOf(s));
     g.clearRect(0, 0, W, H); g.lineCap = 'round'; g.lineJoin = 'round';
     const joint = (f, n) => {
+      const own = E.points[f] && E.points[f][n]; if (own) return [own[0] * W, own[1] * H];
       const p = D.xy[f], k = 2 * at[n];
       return p && p[k] !== null ? [p[k] * W, p[k + 1] * H] : null; };
-    const sure = n => Math.floor(D.sure[i] / 2 ** at[n]) % 2 === 1;
+    const moved = n => !!(E.points[i] && E.points[i][n]);
+    const sure = n => moved(n) || Math.floor(D.sure[i] / 2 ** at[n]) % 2 === 1;
     const tag = (text, x, y, color) => {
       g.font = '600 ' + 14 * u + 'px system-ui, sans-serif';
       const w = g.measureText(text).width + 10 * u, h = 20 * u;
@@ -274,16 +298,15 @@ SCRIPT = r"""
         g.arc(now[1] * W, now[2] * H, 9 * u, 0, 7); g.stroke();
         tag('ball', now[1] * W + 12 * u, now[2] * H - 10 * u, BALL); }
     }
-    if (near && on('racket')) {
-      let b = null;
-      for (const r of s.racket) if (Math.abs(r[0] - t) <= D.racket_shown_s + 1e-4
-        && (!b || Math.abs(r[0] - t) < Math.abs(b[0] - t))) b = r;
-      if (b) {
-        g.strokeStyle = RACKET; g.lineWidth = 2 * u;
-        g.strokeRect(b[1] * W, b[2] * H, (b[3] - b[1]) * W, (b[4] - b[2]) * H);
-        tag('racket', b[1] * W, b[2] * H - 22 * u, RACKET); }
+    const box = on('racket') ? racketAt(i) : null;
+    if (box) {
+      const [x0, y0, x1, y1] = [box[0] * W, box[1] * H, box[2] * W, box[3] * H];
+      g.strokeStyle = RACKET; g.lineWidth = 2 * u; g.strokeRect(x0, y0, x1 - x0, y1 - y0);
+      if (fixing) for (const [x, y] of [[x0, y0], [x1, y0], [x0, y1], [x1, y1]]) {
+        g.fillStyle = RACKET; g.fillRect(x - 5 * u, y - 5 * u, 10 * u, 10 * u); }
+      tag(E.rackets[i] ? 'racket (yours)' : 'racket', x0, y0 - 24 * u, RACKET);
     }
-    if (on('skeleton') && D.xy[i]) {
+    if (on('skeleton') && (D.xy[i] || E.points[i])) {
       for (const [a, b] of EDGES) {
         const p = joint(i, a), q = joint(i, b); if (!p || !q) continue;
         const arm = a.startsWith(D.hand) && /elbow|wrist/.test(b);
@@ -293,8 +316,12 @@ SCRIPT = r"""
       for (const n of D.joints) {
         const p = joint(i, n); if (!p) continue;
         g.globalAlpha = sure(n) ? 1 : 0.4; g.fillStyle = '#fff';
-        g.beginPath(); g.arc(p[0], p[1], 4 * u, 0, 7); g.fill(); }
+        g.beginPath(); g.arc(p[0], p[1], (fixing ? 6 : 4) * u, 0, 7); g.fill();
+        if (moved(n)) { g.strokeStyle = '#2b7fff'; g.lineWidth = 3 * u; g.stroke(); } }
       g.globalAlpha = 1;
+      const named = fixing && (held || over);
+      if (named && named.joint) { const p = joint(i, named.joint);
+        if (p) tag(named.joint.replace('_', ' '), p[0] + 12 * u, p[1] - 24 * u, '#fff'); }
     }
     if (isHit) {
       const p = joint(i, D.hand + '_wrist');
@@ -303,30 +330,131 @@ SCRIPT = r"""
     }
     const phase = !near ? '' : isHit ? (guess ? 'HIT? (the tool\'s guess)' : 'HIT') :
       t > hitOf(s) ? 'follow-through' : s.start !== null && t < s.start ? 'before the swing' :
+      s.top !== null && i === nearest(s.top) ? 'top of the backswing' :
       s.top !== null && t <= s.top ? 'backswing' : 'forward swing';
     tag(t.toFixed(3) + ' s' + (near ? '   swing ' + s.id + '   ' + phase : ''),
         8 * u, 8 * u, isHit ? HIT : '#fff');
     if (wanted === null) slider.value = i;
     $('.where').textContent = 'Frame ' + (i + 1) + ' of ' + (last + 1) + ', ' + t.toFixed(3) + ' s'
-      + (D.xy[i] && !D.posed[i] ? '. Skeleton filled in between tracked frames' : '');
+      + (D.xy[i] && !D.posed[i] && !E.points[i] ? '. Skeleton filled in between tracked frames' : '');
     $('.about').textContent = near ? 'Swing ' + s.id + ' at the ' +
       (s.by === 'manual' ? 'marked hit' : 'tool\'s hit') + ': ' + s.measures : '';
     $('.mark').disabled = !near;
     $('.mark').textContent = near ? 'This is the hit in swing ' + s.id : 'This is the hit';
     $('.clear').hidden = !(near && marks[s.id] !== undefined);
+    $('.box-add').hidden = !!racketAt(i); $('.box-drop').hidden = !racketAt(i);
+    $('.to-top').disabled = !near || s.top === null;
+    $('.reset').disabled = !(E.points[i] || i in E.rackets); $('.undo').disabled = !past.length;
     status();
   }
 
   function status() {
-    const n = D.swings.filter(byHand).length;
-    $('.count').textContent = n ? n + ' of ' + D.swings.length + ' hits marked' : 'No hits marked yet';
-    $('.save').disabled = !n;
+    const hits = D.swings.filter(byHand).length, boxes = Object.keys(E.rackets).length;
+    const pts = Object.values(E.points).reduce((n, f) => n + Object.keys(f).length, 0);
+    $('.count').textContent = hits + ' of ' + D.swings.length + ' hits marked'
+      + (pts ? ', ' + pts + (pts === 1 ? ' point' : ' points') + ' corrected' : '')
+      + (boxes ? ', ' + boxes + (boxes === 1 ? ' racket box' : ' racket boxes') + ' corrected' : '');
+    $('.save').disabled = !(hits || pts || boxes);
   }
   function keep() {
-    try { localStorage.setItem(key, JSON.stringify(marks)); } catch (e) { /* private window */ }
+    try { localStorage.setItem(key, JSON.stringify(E)); } catch (e) { /* private window */ }
     $('.after').hidden = true;            // the file already saved is now out of date
     line(); draw(frame);
   }
+  const remember = () => { past.push(JSON.stringify(E)); if (past.length > 100) past.shift(); };
+  const restore = was => { const old = JSON.parse(was);
+    for (const k of ['marks', 'points', 'rackets']) {
+      for (const f of Object.keys(E[k])) delete E[k][f];
+      Object.assign(E[k], old[k]); } };
+
+  // ── correcting: drag a point or a racket box on the frame showing ──
+  let fixing = false, held = null, over = null;
+  function racketAt(i) {
+    if (i in E.rackets) return E.rackets[i];
+    const t = D.times[i], s = swingAt(t); if (!inside(s, t)) return null;
+    let b = null;
+    for (const r of s.racket) if (Math.abs(r[0] - t) <= D.racket_shown_s + 1e-4
+      && (!b || Math.abs(r[0] - t) < Math.abs(b[0] - t))) b = r;
+    return b && b.slice(1);
+  }
+  const place = (i, n) => {
+    const own = E.points[i] && E.points[i][n]; if (own) return own;
+    const p = D.xy[i], k = 2 * at[n];
+    return p && p[k] !== null ? [p[k], p[k + 1]] : null; };
+  const spot = e => { const r = canvas.getBoundingClientRect();
+    return {x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height,
+            w: r.width, h: r.height}; };
+  const share = v => Math.round(Math.max(0, Math.min(1, v)) * 1e4) / 1e4;
+  // What the pointer would pick up: the nearest point, then a box corner, then the box.
+  function under(m, reach) {
+    let best = null, gap = reach;
+    const near = (p, what) => { const d = Math.hypot((p[0] - m.x) * m.w, (p[1] - m.y) * m.h);
+      if (d < gap) { gap = d; best = what; } };
+    if (on('skeleton')) for (const n of D.joints) { const p = place(frame, n); if (p) near(p, {joint: n}); }
+    if (best) return best;
+    const b = on('racket') && racketAt(frame); if (!b) return null;
+    for (const cx of [0, 2]) for (const cy of [1, 3]) near([b[cx], b[cy]], {corner: [cx, cy]});
+    if (best) return best;
+    return m.x > b[0] && m.x < b[2] && m.y > b[1] && m.y < b[3] ? {box: true} : null;
+  }
+  canvas.addEventListener('pointerdown', e => {
+    if (!fixing) return;
+    if (!video.paused) { video.pause(); return; }
+    if (video.seeking || wanted !== null) return;       // the picture is not this frame's yet
+    const m = spot(e), what = under(m, e.pointerType === 'touch' ? 28 : 14); if (!what) return;
+    e.preventDefault(); canvas.setPointerCapture(e.pointerId);
+    held = {...what, x: m.x, y: m.y, from: what.joint ? place(frame, what.joint).slice()
+                                                      : racketAt(frame).slice(), changed: false};
+    draw(frame);
+  });
+  canvas.addEventListener('pointermove', e => {
+    if (!fixing) return;
+    const m = spot(e);
+    if (!held) { const was = over && over.joint; over = under(m, 14);
+      canvas.style.cursor = over ? 'grab' : 'default';
+      if ((over && over.joint) !== was) draw(frame);
+      return; }
+    const dx = m.x - held.x, dy = m.y - held.y;
+    if (!held.changed) { if (Math.hypot(dx * m.w, dy * m.h) < 2) return;
+      remember(); held.changed = true; }
+    if (held.joint) (E.points[frame] ??= {})[held.joint] =
+      [share(held.from[0] + dx), share(held.from[1] + dy)];
+    else {
+      const b = held.from.slice();
+      if (held.corner) { const [cx, cy] = held.corner; b[cx] = share(b[cx] + dx); b[cy] = share(b[cy] + dy); }
+      else { const mx = Math.max(-b[0], Math.min(1 - b[2], dx)), my = Math.max(-b[1], Math.min(1 - b[3], dy));
+        b[0] = share(b[0] + mx); b[2] = share(b[2] + mx); b[1] = share(b[1] + my); b[3] = share(b[3] + my); }
+      E.rackets[frame] = b;
+    }
+    draw(frame);
+  });
+  const drop = () => { if (!held) return; const h = held; held = null;
+    if (!h.changed) {                                  // a click: a faint point is right as it is
+      const sure = h.joint && ((E.points[frame] && E.points[frame][h.joint])
+                               || Math.floor(D.sure[frame] / 2 ** at[h.joint]) % 2 === 1);
+      if (!h.joint || sure) return draw(frame);
+      remember(); (E.points[frame] ??= {})[h.joint] = h.from; return keep(); }
+    const b = E.rackets[frame];                        // a corner dragged past its opposite
+    if (!h.joint && b) E.rackets[frame] = [Math.min(b[0], b[2]), Math.min(b[1], b[3]),
+                                           Math.max(b[0], b[2]), Math.max(b[1], b[3])];
+    keep(); };
+  canvas.addEventListener('pointerup', drop); 
+  canvas.addEventListener('pointercancel', () => {
+    const undo = held && held.changed; held = null; if (undo) { restore(past.pop()); keep(); } });
+  $('.fix').addEventListener('change', e => {
+    fixing = e.target.checked; root.classList.toggle('fixing', fixing); over = null;
+    $('.fixes').hidden = !fixing; if (fixing) video.pause(); draw(frame); });
+  $('.box-add').addEventListener('click', () => {
+    const p = place(frame, D.hand + '_wrist') || [0.5, 0.5], h = 0.16, w = h * D.height / D.width;
+    remember(); $('[data-layer=racket]').checked = true;
+    const x = Math.min(1 - w, p[0]), y = Math.max(0, p[1] - h);
+    E.rackets[frame] = [share(x), share(y), share(x + w), share(y + h)]; keep(); });
+  $('.box-drop').addEventListener('click', () => { remember(); E.rackets[frame] = null; keep(); });
+  $('.to-top').addEventListener('click', () => go(nearest(swingAt(D.times[frame]).top)));
+  $('.reset').addEventListener('click', () => {
+    remember(); delete E.points[frame]; delete E.rackets[frame]; keep(); });
+  $('.undo').addEventListener('click', () => { if (past.length) { restore(past.pop()); keep(); } });
+
   const strip = $('.line');
   function line() {
     strip.replaceChildren(...D.swings.map(s => {
@@ -336,18 +464,33 @@ SCRIPT = r"""
       b.setAttribute('aria-label', b.title);
       if (byHand(s)) b.className = 'main';
       b.style.left = 'calc(' + 100 * nearest(hitOf(s)) / Math.max(1, last) + '% - 11px)';
+      // A click goes to the hit; dragging the number along the line moves it.
+      let from = null, to = null;
+      b.addEventListener('pointerdown', e => { from = e.clientX; to = null;
+        b.setPointerCapture(e.pointerId); });
+      b.addEventListener('pointermove', e => {
+        if (from === null || (to === null && Math.abs(e.clientX - from) < 4)) return;
+        const r = strip.getBoundingClientRect();
+        to = clamp(Math.round((e.clientX - r.left) / r.width * last));
+        b.style.left = 'calc(' + 100 * to / Math.max(1, last) + '% - 11px)'; go(to); });
+      b.addEventListener('pointerup', () => { from = null;
+        if (to !== null) { remember(); marks[s.id] = D.times[to]; keep(); } });
+      b.addEventListener('pointercancel', () => { from = to = null; line(); });
       b.addEventListener('click', () => go(nearest(hitOf(s)))); return b; }));
   }
   $('.mark').addEventListener('click', () => {
-    video.pause(); const s = swingAt(D.times[frame]); marks[s.id] = D.times[frame]; keep(); });
+    video.pause(); remember(); const s = swingAt(D.times[frame]); marks[s.id] = D.times[frame]; keep(); });
   $('.clear').addEventListener('click', () => {
-    delete marks[swingAt(D.times[frame]).id]; keep(); });
+    remember(); delete marks[swingAt(D.times[frame]).id]; keep(); });
   $('.save').addEventListener('click', () => {
     const out = {labeller: 'player', name: '', rubric: D.rubric, run: D.run,
       swings: D.swings.filter(byHand).map(s =>
-        ({contact: s.contact, hit: hitOf(s), good_rep: false, verdicts: {}}))};
+        ({contact: s.contact, hit: hitOf(s), good_rep: false, verdicts: {}})),
+      points: Object.entries(E.points).flatMap(([f, own]) => Object.entries(own).map(([joint, p]) =>
+        ({time: D.times[f], joint, x: p[0], y: p[1]}))),
+      rackets: Object.entries(E.rackets).map(([f, box]) => ({time: D.times[f], box}))};
     // A new name each time: a browser renames a second labels.json to "labels (1).json".
-    const name = 'hits-' + new Date().toTimeString().slice(0, 8).replaceAll(':', '') + '.json';
+    const name = 'corrections-' + new Date().toTimeString().slice(0, 8).replaceAll(':', '') + '.json';
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([JSON.stringify(out, null, 2)], {type: 'application/json'}));
     a.download = name; a.click();
@@ -443,13 +586,23 @@ def section(data: dict, *, run: dict, rubric: str) -> str:
            "ball meets the strings and mark it.</div>" if guessed else "")
         + '<div class="row"><button type="button" class="mark main">This is the hit</button>'
         '<button type="button" class="clear" hidden>Undo this mark</button>'
-        '<button type="button" class="save">Download the marked hits</button>'
+        '<button type="button" class="save">Download corrections</button>'
         '<span class="count meta"></span></div>'
-        '<div class="after" hidden><p class="meta">Saved. To measure again at your marked hits, run '
+        '<div class="row"><label><input type="checkbox" class="fix">Correct the labels</label>'
+        '<span class="fixes" hidden><button type="button" class="undo">Undo</button> '
+        '<button type="button" class="reset">Reset this frame</button> '
+        '<button type="button" class="box-add">Add racket box</button> '
+        '<button type="button" class="box-drop">Remove racket box</button> '
+        '<button type="button" class="to-top">Go to top of backswing</button>'
+        '<p class="meta">Drag a skeleton point, or the racket box or its corners. Click a faint point if it is '
+        "already right, so it counts. A change holds "
+        "for this frame only. Most measurements are read at the hit, so mark the hit first and "
+        "correct that frame. For the racket note, correct the top of the backswing.</p></span></div>"
+        '<div class="after" hidden><p class="meta">Saved. To measure again with your corrections, run '
         "this from the same folder as before (change the path if your browser saves elsewhere):</p>"
         "<code></code></div>"
         '<p class="meta">Keys: left and right arrows step one frame, with Shift ten; space plays '
-        "and pauses. The numbered buttons above the slider are your swings. Faint joints are ones "
+        "and pauses. The numbered buttons above the slider are your swings: click one to go to its hit, or drag it to move the hit. Faint joints are ones "
         "the tool could not see well.</p></div>"
         f'<script type="application/json" id="player-data">{text}</script>'
         f"<script>{SCRIPT}</script>")

@@ -107,8 +107,9 @@ step 1 again. The racket finder needs one more package.
 ## 6. Mark the hits and label (after the session)
 
 **Only the hits:** use the player at the top of the report. Step to the frame
-where the ball meets the strings and press **This is the hit**. Then press
-**Download the marked hits** and run the command it shows.
+where the ball meets the strings and press **This is the hit**. If the skeleton
+is off on that frame, tick **Correct the labels** and drag the points into place.
+Then press **Download corrections** and run the command it shows.
 
 **The hits and your verdicts on technique:** use the labelling page.
 

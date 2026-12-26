@@ -24,8 +24,8 @@ import webbrowser
 from dataclasses import asdict
 from pathlib import Path
 
-from . import (backends, calibrate, checks, follow, labelling, pipeline, player, racket, render,
-               report, sound, vision)
+from . import (backends, calibrate, checks, corrections, follow, labelling, pipeline, player,
+               racket, render, report, sound, vision)
 from .assess import Assessor
 from . import config as cfg
 from .events import load_overrides
@@ -94,6 +94,7 @@ def _invalid_args(args) -> str | None:
     if args.contacts is not None:
         try:
             load_overrides(args.contacts)       # before any pose work
+            corrections.load(args.contacts)
         except (ValueError, KeyError, TypeError) as exc:
             return f"--contacts file unreadable: {exc}"
     if args.max_vision_reads is not None and args.max_vision_reads < 0:
@@ -245,6 +246,10 @@ def cmd_analyze(args) -> int:
 
     balls, rackets = _follow(args, windows, events, tracks, cache_dir)
     manual = load_overrides(args.contacts) if args.contacts else []
+    fixes = corrections.load(args.contacts)
+    if args.contacts:                   # what this run was measured with, whatever happens to it
+        (run_dir / "corrections.json").write_bytes(Path(args.contacts).read_bytes())
+    found_rackets = dict(rackets)       # as found: the player lays the corrections over them
     assessor = Assessor(
         rubric=rubric, calibration=calibration,
         vision=None if vision_backend is None else vision.CachedVision(
@@ -255,14 +260,15 @@ def cmd_analyze(args) -> int:
         doc, curves = pipeline.finish(candidates, info, events, coarse=coarse,
                                       windows=windows, overrides=manual, tracks=tracks,
                                       hand=args.hand, min_score=args.min_score,
-                                      assessor=assessor, balls=balls, rackets=rackets)
+                                      assessor=assessor, balls=balls, rackets=rackets,
+                                      corrections=fixes)
     except Exception as exc:            # noqa: BLE001 (assessment must not lose the swings)
         print(f"assessment failed, swings kept without verdicts: {type(exc).__name__}: {exc}",
               file=sys.stderr)
         doc, curves = pipeline.finish(candidates, info, events, coarse=coarse,
                                       windows=windows, overrides=manual, tracks=tracks,
                                       hand=args.hand, min_score=args.min_score,
-                                      balls=balls, rackets=rackets)
+                                      balls=balls, rackets=rackets, corrections=fixes)
     (run_dir / "swings.json").write_text(json.dumps(doc, indent=2))
     _print_swings(doc)
     if doc["unused_overrides"]:
@@ -289,7 +295,7 @@ def cmd_analyze(args) -> int:
         try:
             files["player"] = _player(run_dir, source, coarse, doc, tracks, start=args.start,
                                       trim=args.trim, hand=args.hand, balls=balls,
-                                      rackets=rackets)
+                                      rackets=found_rackets, fixes=fixes)
         except Exception as exc:        # noqa: BLE001
             print(f"player not made, use the swing clips instead: {type(exc).__name__}: {exc}",
                   file=sys.stderr)
@@ -339,14 +345,15 @@ def _follow(args, windows, events: dict, tracks: dict, cache_dir) -> tuple[dict,
 
 
 def _player(run_dir: Path, source, coarse, doc: dict, tracks: dict, *, start: float,
-            trim: float | None, hand: str, balls: dict, rackets: dict) -> dict:
+            trim: float | None, hand: str, balls: dict, rackets: dict,
+            fixes: corrections.Corrections) -> dict:
     """The report's player: its video is written here, its labels are returned."""
     print("making the player's video …", flush=True)
     video = run_dir / "player.mp4"
     times = player.make_video(source, video, start=start, duration=trim)
     return player.build(times, video=video.name, width=coarse.width, height=coarse.height,
                         coarse=coarse, tracks=tracks, doc=doc, balls=balls, rackets=rackets,
-                        hand=hand, brief=report.brief)
+                        hand=hand, brief=report.brief, fixes=fixes)
 
 
 def _render(run_dir: Path, source, renditions, coarse, doc: dict, windows, tracks: dict, *,
@@ -538,7 +545,8 @@ def parser() -> argparse.ArgumentParser:
     a.add_argument("--min-score", type=float, default=cfg.MIN_KEYPOINT_SCORE,
                    help="treat keypoints scored below this as unseen")
     a.add_argument("--contacts", type=Path,
-                   help="JSON of manual contact times that replace detected ones (FR-8)")
+                   help="JSON of manual contact times that replace detected ones (FR-8), "
+                        "and corrected labels saved by the report's player")
     a.add_argument("--coarse-only", action="store_true",
                    help="stop after finding candidates (no full-rate windows)")
     a.add_argument("--open", action="store_true", help="open the report in the browser at the end")

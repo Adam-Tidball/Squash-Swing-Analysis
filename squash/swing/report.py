@@ -300,6 +300,11 @@ def build(*, run: dict, doc: dict, curves: dict[int, dict], files: dict) -> str:
         parts.append(f'<div class="warn">The player lock was re-acquired {len(relocks)} time(s), '
                      f"at {_e(', '.join(f'{t:.2f} s' for t in relocks))}: check those moments "
                      "in the video for a swapped person.</div>")
+    if doc.get("corrections"):
+        n = doc["corrections"]
+        parts.append(f'<div class="note">Corrected by hand: {n["points"]} skeleton point(s) and '
+                     f'{n["rackets"]} racket box(es). Positions and angles use them. Speeds and '
+                     "timing still come from the tool's own tracking.</div>")
     if doc["counts"]["uncertain"]:
         parts.append(f'<div class="warn">{doc["counts"]["uncertain"]} swing(s) are uncertain '
                      "(the wrist was poorly seen) and are not in the session figures.</div>")

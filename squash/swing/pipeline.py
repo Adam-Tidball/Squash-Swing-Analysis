@@ -19,6 +19,7 @@ from dataclasses import dataclass, replace
 from . import config as cfg
 from .assess import Assessor, assess_all, priorities
 from .backends.base import CachedPose, PoseTrack, join
+from .corrections import Corrections, correct_racket, correct_track
 from .detect import ACCEPTED, REJECTED, UNCERTAIN, Candidate, find_candidates, reject_silent
 from .events import SwingEvents, apply_overrides, label_events
 from .metrics import aligned_speed, aligned_wrist, session_summary, swing_metrics
@@ -169,8 +170,12 @@ def finish(candidates: list[Candidate], info: dict, events: dict, *, coarse: Pla
            tracks: dict[int, PlayerTrack] | None = None, hand: str = "right",
            min_score: float | None = None,
            assessor: Assessor | None = None, balls: dict | None = None,
-           rackets: dict | None = None) -> tuple[dict, dict[int, dict]]:
-    """Apply manual contacts, measure, assess, and build ``swings.json``.
+           rackets: dict | None = None,
+           corrections: Corrections | None = None) -> tuple[dict, dict[int, dict]]:
+    """Apply manual contacts and corrections, measure, assess, and build ``swings.json``.
+
+    ``corrections`` replace entries of ``tracks`` and ``rackets`` in place, so what is
+    drawn afterwards shows them too.
 
     Returns ``(swings document, aligned curves by candidate index)``.
     """
@@ -181,9 +186,15 @@ def finish(candidates: list[Candidate], info: dict, events: dict, *, coarse: Pla
         if (ev is not None and ev.contact_source == "manual" and i in (tracks or {})
                 and abs(ev.contact - ev.detected_contact) > cfg.HIT_PEAK_S):
             events[i] = replace(
-                label_events(tracks[i], hand=hand, near=ev.detected_contact,
+                label_events(tracks[i].uncorrected or tracks[i], hand=hand, near=ev.detected_contact,
                              min_score=min_score, hit=ev.contact),
                 contact_source="manual", detected_contact=ev.detected_contact)
+    if corrections:
+        for i in tracks or {}:
+            tracks[i] = correct_track(tracks[i], corrections.points)
+            if i in (rackets or {}) and isinstance(events.get(i), SwingEvents):
+                rackets[i] = correct_racket(rackets[i], tracks[i], events[i], corrections.rackets,
+                                            hand=hand)
     metrics, session, curves = measure(candidates, events, tracks or {}, hand=hand)
     assessed, assessment_info = ({}, None)
     if assessor is not None:
@@ -193,6 +204,9 @@ def finish(candidates: list[Candidate], info: dict, events: dict, *, coarse: Pla
                           windows=windows, metrics=metrics, session=session,
                           assessed=assessed, assessment_info=assessment_info,
                           balls=balls, rackets=rackets)
+    if corrections:
+        doc["corrections"] = {"points": len(corrections.points),
+                              "rackets": len(corrections.rackets)}
     if assessor is not None:
         doc["assessment"]["priorities"] = priorities(doc["swings"], assessor.rubric)
     return doc, curves
