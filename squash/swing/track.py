@@ -37,6 +37,7 @@ class PlayerTrack:
     score_field: str | None = None
     relocks: list[float] = field(default_factory=list)   # times the lock re-acquired
     crowded: int = 0                  # frames with more than one person
+    uncorrected: PlayerTrack | None = None    # the tool's own, when points were moved by hand
 
     @property
     def n(self) -> int:

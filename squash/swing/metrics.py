@@ -110,7 +110,7 @@ def swing_metrics(pt: PlayerTrack, ev: SwingEvents, *, hand: str) -> dict[str, M
     out["swing_duration_ms"] = (
         Metric((ev.end - ev.start) * 1000, "ms", 1.0) if ev.start is not None and ev.end is not None
         else Metric(None, "ms", None, ["start or end not found in the window"]))
-    _, wconf = at(pt, f"{hand}_wrist", tc)
+    _, wconf = at(pt.uncorrected or pt, f"{hand}_wrist", tc)
     out["peak_wrist_speed"] = Metric(ev.peak_speed, "torso lengths/s", wconf)
 
     order, gaps, chain_conf, chain_flags = kinetic_chain(pt, ev, hand=hand, unit=unit)
@@ -183,6 +183,7 @@ def swing_metrics(pt: PlayerTrack, ev: SwingEvents, *, hand: str) -> dict[str, M
 def kinetic_chain(pt: PlayerTrack, ev: SwingEvents, *, hand: str, unit: float
                   ) -> tuple[list[str], dict, float | None, list[str]]:
     """Order of peak speeds (hips, shoulders, elbow, wrist) and the gaps between them."""
+    pt = pt.uncorrected or pt           # a point moved on one frame would read as speed
     lo = ev.start if ev.start is not None else pt.times[0]
     hi = ev.contact + cfg.CHAIN_AFTER_CONTACT_S
     span = (pt.times >= lo) & (pt.times <= hi)
@@ -241,6 +242,7 @@ def aligned_wrist(pt: PlayerTrack, ev: SwingEvents, *, hand: str) -> np.ndarray 
     Rows are offsets from ``-ALIGN_BEFORE_S`` to ``+ALIGN_AFTER_S``; NaN where
     unseen. Used for the consistency spread and the curves chart.
     """
+    pt = pt.uncorrected or pt
     unit = torso_length(pt.xy)
     rel = (pt.xy[:, J[f"{hand}_wrist"]] - midpoint(pt.xy, "left_hip", "right_hip")) / unit
     ok = np.isfinite(rel[:, 0])
@@ -257,6 +259,7 @@ def aligned_wrist(pt: PlayerTrack, ev: SwingEvents, *, hand: str) -> np.ndarray 
 
 def aligned_speed(pt: PlayerTrack, ev: SwingEvents, *, hand: str) -> np.ndarray:
     """Hitting-wrist speed on the same grid around contact (torso lengths/s)."""
+    pt = pt.uncorrected or pt
     unit = torso_length(pt.xy)
     speed = point_speed(pt.xy[:, J[f"{hand}_wrist"]], pt.times, unit,
                         max_fill_s=cfg.MAX_FILL_S)

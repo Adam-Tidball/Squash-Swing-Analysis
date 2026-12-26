@@ -98,8 +98,9 @@ Each run writes `squash/data/output/<stamp>_<clip>/`:
 | `checks.json` | every input check, with its value and limit |
 | `poses.json` | the coarse pass's raw model responses, plus the real time of every posed frame |
 | `swings.json` | every candidate with its status (accepted, uncertain, rejected) and reasons; for each swing, start, backswing top, contact (fitted and fastest-frame) and end in real seconds, and its metrics; the session summary (medians, swing-to-swing SD, wrist-path spread, most different swings); detection threshold; player re-locks |
-| `report.html` | the readable summary: technique priorities with side-by-side clips and evidence, session medians, baseline changes (M5, marked as not yet), most different swings, wrist curves, contact frames, verdicts by check and by swing with evidence, every swing, data-quality warnings |
+| `report.html` | the readable summary: a player for the whole clip (slow motion, frame by frame, with the skeleton, racket, ball and swing labels drawn on, a button to mark each hit, and skeleton points and racket boxes that can be dragged where the tool got them wrong), technique priorities with side-by-side clips and evidence, session medians, baseline changes (M5, marked as not yet), most different swings, wrist curves, contact frames, verdicts by check and by swing with evidence, every swing, data-quality warnings |
 | `evidence/NN_<frame>.jpg` | each swing's backswing-top, contact and finish frames, cropped to the player: the evidence behind its verdicts |
+| `player.mp4` | every frame of the clip with nothing drawn on it; the report's player draws the labels over it, so keep the two files together |
 | `<clip>_annotated.mp4` | the coarse pass at real speed with the player's skeleton, the hitting-wrist trail, swing markers and a metrics panel |
 | `swings/NN.mp4` | each swing's full-rate window, slowed to 30 fps (8x for a 240 fps clip), contact marked, with the ball's path (cyan) and a box round the racket (magenta) where they were seen |
 | `swings/NN_label.mp4` | the same frames with nothing drawn on them, for the labelling page |
@@ -159,6 +160,13 @@ swing calibrate --view side --hand right --stroke forehand \
 
 swing analyze fh2.MOV --stroke forehand --view side --hand right ...   # now gives verdicts
 ```
+
+To mark only the hits, use the report's player instead of the labelling page. Its
+**Correct the labels** box also lets you drag skeleton points and racket boxes.
+It downloads one `corrections-….json` and shows the command that measures again
+with it (`--contacts`). A moved point holds for its own frame: positions and
+angles use it, and speeds and timing stay with the tool's own tracking. The run
+folder keeps a copy as `corrections.json`.
 
 Marking the hit matters: the tool's own guess runs 12-45 ms early, which moves
 the elbow and contact-point measurements a lot. Marked and guessed hits never

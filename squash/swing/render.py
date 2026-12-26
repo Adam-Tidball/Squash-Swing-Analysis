@@ -174,6 +174,15 @@ def metric_line(metrics: dict | None) -> str:
             f"wrist {_fmt(metrics, 'peak_wrist_speed', '{:.1f}')} torso/s")
 
 
+def is_guess(events: dict) -> bool:
+    """Whether the hit was only estimated from the wrist, which runs early."""
+    return events.get("contact_source", "wrist_peak") == "wrist_peak"
+
+
+def hit_word(events: dict) -> str:
+    return "hit (guess)" if is_guess(events) else "hit"
+
+
 def row_for(pt: PlayerTrack, t: float) -> int | None:
     """The pose row for a frame at real time ``t``, or None if it wasn't posed.
 
@@ -215,7 +224,7 @@ def annotated_video(renditions: list[Rendition], pt: PlayerTrack, swings: list[d
             lines = [f"t {t:6.2f} s   swings so far {len(done)}"]
             if near:
                 s = near[0]
-                lines.append(f"swing #{s['id']} contact {s['events']['contact']:.3f} s   "
+                lines.append(f"swing #{s['id']} {hit_word(s['events'])} {s['events']['contact']:.3f} s   "
                              + metric_line(s.get("metrics")))
                 d.rectangle([2, 2, img.width - 3, img.height - 3], outline=CONTACT_COLOR,
                             width=max(3, pt.height // 200))
@@ -313,8 +322,8 @@ def swing_clip(rendition: Rendition, pt: PlayerTrack, ev: SwingEvents | dict, ou
             draw_racket(d, racket, t, pt.height)
         if ball is not None and ball.times.size:
             draw_ball(d, ball, t, pt.height)
-        phase = ("backswing" if t < e["contact"] - 0.01 else
-                 "CONTACT" if k == c_row else "follow-through")
+        phase = (hit_word(e).upper() if k is not None and k == c_row else
+                 "before the hit" if t < e["contact"] else "follow-through")
         if k is not None and k == c_row:
             w = pt.xy[k, J[f"{hand}_wrist"]]
             if np.isfinite(w).all():
@@ -377,7 +386,8 @@ def evidence_image(frame: np.ndarray, pt: PlayerTrack, row: int, *, hand: str,
 def contact_sheet(items: list[dict], out: Path, *, hand: str) -> int:
     """Every swing's contact frame, cropped to the player, in a grid.
 
-    ``items``: ``{"id", "rendition", "track", "contact"}``. Returns tiles drawn.
+    ``items``: ``{"id", "rendition", "track", "contact"}``, and ``"guess"`` when only the
+    wrist timed it. Returns tiles drawn.
     """
     tiles = []
     for it in items:
@@ -386,7 +396,8 @@ def contact_sheet(items: list[dict], out: Path, *, hand: str) -> int:
             continue
         frame, row = got
         tiles.append(evidence_image(frame, it["track"], row, hand=hand,
-                                    label=f"#{it['id']}  {it['contact']:.3f} s"))
+                                    label=f"#{it['id']}  {it['contact']:.3f} s"
+                                    + ("  guess" if it.get("guess") else "")))
     if not tiles:
         return 0
     cols = min(4, len(tiles))

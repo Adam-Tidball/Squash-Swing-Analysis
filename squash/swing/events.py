@@ -129,7 +129,7 @@ def load_overrides(path: Path) -> list[float | tuple[float, float]]:
     blob = json.loads(Path(path).read_text(encoding="utf-8"))
     if "contacts" not in blob and "swings" in blob:
         hits = [(float(s["hit"]), float(s["contact"])) for s in blob["swings"] if s.get("hit") is not None]
-        if not hits:
+        if not hits and not (blob.get("points") or blob.get("rackets")):
             raise ValueError(f"{path}: no swing has its hit marked")
         return sorted(hits)
     fps = blob.get("fps")

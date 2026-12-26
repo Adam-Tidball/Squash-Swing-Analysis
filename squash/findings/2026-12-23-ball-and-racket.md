@@ -40,6 +40,22 @@ What this does and doesn't show:
   hit moved from frame 482 to 486, on a second look at the same frame strip:
   the ball is still coming in at 485. It counts as right in the first row.
 - It needs at least 90 fps. Ordinary 30 fps video always gives "can't tell".
+  60 fps was tried on 2026-12-26 (below) and is wrong too often.
+
+### At 60 fps
+
+The same 42 marked hits were cut down to 60 fps, with neighbouring frames
+blended to imitate a slower shutter, and followed with the 90 fps limit off.
+
+| | Answered | Within 17 ms (one frame) | 88 to 182 ms wrong |
+|---|---|---|---|
+| Ball's path | 9 of 42 | 5 | 4 |
+
+The limit stays: nearly half its answers were badly wrong, and nothing told
+those apart from the good ones. The wrist's estimate on the same hits was a
+median 26 ms early, but from 489 ms early to 327 ms late, so no fixed
+correction would help either. At 60 fps the hit has to be marked by eye, and the
+report calls the tool's frame a guess.
 
 ## Racket: is it up in the backswing?
 
