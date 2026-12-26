@@ -204,6 +204,14 @@ CSS = """
 .player .hits { margin-top:14px; } .player .hits tr[data-go] { cursor:pointer; }
 .player .hits tr.yours td:nth-child(3) { color:var(--good-fg); font-weight:600; }
 .player .was { color:var(--muted); text-decoration:line-through; margin-right:6px; }
+#contact-frames { display:flex; flex-wrap:wrap; gap:10px; }
+#contact-frames[hidden], .sheet-made[hidden] { display:none; }
+#contact-frames a { color:inherit; text-decoration:none; border:1px solid var(--line);
+                    border-radius:6px; overflow:hidden; background:var(--card); }
+#contact-frames a.yours { border-color:#15803d; }
+#contact-frames span { display:block; padding:4px 8px; white-space:pre-wrap; font-size:14px; }
+#contact-frames canvas { display:block; height:320px; max-width:100%; object-fit:contain; }
+video.copying { position:absolute; width:2px; height:2px; opacity:0; pointer-events:none; }
 .player .next { margin-top:12px; padding:12px; border:2px solid var(--good); border-radius:8px; }
 .player .next strong { display:block; }
 .player .row { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-top:10px; }
@@ -223,7 +231,7 @@ CSS = """
 """
 
 SCRIPT = r"""
-(() => {
+document.addEventListener('DOMContentLoaded', () => {   // the contact frames come later in the page
   const D = JSON.parse(document.getElementById('player-data').textContent);
   const root = document.getElementById('player'), $ = s => root.querySelector(s);
   const video = $('video'), canvas = $('canvas'), g = canvas.getContext('2d');
@@ -289,6 +297,25 @@ SCRIPT = r"""
     requestAnimationFrame(tick);
   }
 
+  // The player's joints on frame i. where(name) gives a joint's place on the canvas, or null.
+  function skeleton(g, i, where, u, dot) {
+    const moved = n => !!(E.points[i] && E.points[i][n]);
+    const sure = n => moved(n) || Math.floor(D.sure[i] / 2 ** at[n]) % 2 === 1;
+    g.lineCap = 'round'; g.lineJoin = 'round';
+    for (const [a, b] of EDGES) {
+      const p = where(a), q = where(b); if (!p || !q) continue;
+      const arm = a.startsWith(D.hand) && /elbow|wrist/.test(b);
+      g.globalAlpha = sure(a) && sure(b) ? 1 : 0.4;
+      g.strokeStyle = arm ? ARM : BODY; g.lineWidth = 3 * u;
+      g.beginPath(); g.moveTo(...p); g.lineTo(...q); g.stroke(); }
+    for (const n of D.joints) {
+      const p = where(n); if (!p) continue;
+      g.globalAlpha = sure(n) ? 1 : 0.4; g.fillStyle = '#fff';
+      g.beginPath(); g.arc(p[0], p[1], dot * u, 0, 7); g.fill();
+      if (moved(n)) { g.strokeStyle = '#2b7fff'; g.lineWidth = 3 * u; g.stroke(); } }
+    g.globalAlpha = 1;
+  }
+
   const on = name => $('[data-layer=' + name + ']').checked;
   function draw(i) {
     frame = i;
@@ -301,8 +328,6 @@ SCRIPT = r"""
       const own = E.points[f] && E.points[f][n]; if (own) return [own[0] * W, own[1] * H];
       const p = D.xy[f], k = 2 * at[n];
       return p && p[k] !== null ? [p[k] * W, p[k + 1] * H] : null; };
-    const moved = n => !!(E.points[i] && E.points[i][n]);
-    const sure = n => moved(n) || Math.floor(D.sure[i] / 2 ** at[n]) % 2 === 1;
     const tag = (text, x, y, color) => {
       g.font = '600 ' + 14 * u + 'px system-ui, sans-serif';
       const w = g.measureText(text).width + 10 * u, h = 20 * u;
@@ -334,18 +359,7 @@ SCRIPT = r"""
       tag(E.rackets[i] ? 'racket (yours)' : 'racket', x0, y0 - 24 * u, RACKET);
     }
     if (on('skeleton') && (D.xy[i] || E.points[i])) {
-      for (const [a, b] of EDGES) {
-        const p = joint(i, a), q = joint(i, b); if (!p || !q) continue;
-        const arm = a.startsWith(D.hand) && /elbow|wrist/.test(b);
-        g.globalAlpha = sure(a) && sure(b) ? 1 : 0.4;
-        g.strokeStyle = arm ? ARM : BODY; g.lineWidth = 3 * u;
-        g.beginPath(); g.moveTo(...p); g.lineTo(...q); g.stroke(); }
-      for (const n of D.joints) {
-        const p = joint(i, n); if (!p) continue;
-        g.globalAlpha = sure(n) ? 1 : 0.4; g.fillStyle = '#fff';
-        g.beginPath(); g.arc(p[0], p[1], (fixing ? 6 : 4) * u, 0, 7); g.fill();
-        if (moved(n)) { g.strokeStyle = '#2b7fff'; g.lineWidth = 3 * u; g.stroke(); } }
-      g.globalAlpha = 1;
+      skeleton(g, i, n => joint(i, n), u, fixing ? 6 : 4);
       const named = fixing && (held || over);
       if (named && named.joint) { const p = joint(i, named.joint);
         if (p) tag(named.joint.replace('_', ' '), p[0] + 12 * u, p[1] - 24 * u, '#fff'); }
@@ -423,6 +437,70 @@ SCRIPT = r"""
       return tr; }));
   }
 
+  // ── the report's contact frames, drawn from the video at each hit as it stands now ──
+  // The picture made by the run stays until these are ready, and for good if they fail.
+  const sheet = document.getElementById('contact-frames');
+  const TALL = 320, SHARP = 2;                      // tile height in the page, and its pixel scale
+  const still = document.createElement('video');    // a second one, so the player isn't moved
+  const tiles = new Map(), todo = new Set();
+  let busy = null, live = false;
+  const looks = s => { const f = nearest(hitOf(s)); return f + pointsAt(E, f); };
+  function crop(f) {
+    const all = D.joints.map(n => place(f, n)).filter(Boolean).map(p => [p[0] * D.width, p[1] * D.height]);
+    if (!all.length) return [0, 0, D.width, D.height];
+    const xs = all.map(p => p[0]), ys = all.map(p => p[1]);
+    const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    // Room for the head, the feet, and the racket on either side.
+    const reach = 0.55 * Math.max(y1 - y0, x1 - x0, 1), top = Math.max(0, y0 - 0.7 * reach);
+    const left = Math.max(0, x0 - reach);
+    return [left, top, Math.min(D.width, x1 + reach) - left, Math.min(D.height, y1 + 0.3 * reach) - top];
+  }
+  function tile(s) {
+    const f = nearest(hitOf(s)), t = tiles.get(s.id), [x, y, w, h] = crop(f), k = TALL * SHARP / h;
+    const c = t.canvas, ctx = c.getContext('2d');
+    c.width = Math.round(w * k); c.height = TALL * SHARP;
+    const fx = still.videoWidth / D.width, fy = still.videoHeight / D.height;
+    ctx.drawImage(still, x * fx, y * fy, w * fx, h * fy, 0, 0, c.width, c.height);
+    skeleton(ctx, f, n => { const p = place(f, n);
+      return p && [(p[0] * D.width - x) * k, (p[1] * D.height - y) * k]; }, SHARP * 0.8, 4);
+    t.text.textContent = '#' + s.id + '  ' + hitOf(s).toFixed(3) + ' s' + (byHand(s) ? '  marked by you'
+      : s.by === 'wrist_peak' ? '  guess' : '');
+    t.box.classList.toggle('yours', byHand(s)); t.shows = looks(s);
+  }
+  function next() {
+    if (busy !== null || !sheet) return;
+    const id = todo.values().next().value;
+    if (id === undefined) {
+      if (!live && tiles.size) { live = true; sheet.hidden = false;
+        document.querySelectorAll('.sheet-made').forEach(e => { e.hidden = true; }); status(); }
+      return; }
+    busy = id; todo.delete(id);
+    const s = D.swings.find(s => s.id === id), to = (nearest(hitOf(s)) + 0.5) / D.fps;
+    // A browser can report a seek done just before the new picture is there to copy.
+    const done = () => setTimeout(() => { busy = null;
+      if (Math.abs(still.currentTime - (nearest(hitOf(s)) + 0.5) / D.fps) > 0.5 / D.fps) todo.add(id);
+      else tile(s);
+      next(); }, 120);
+    if (Math.abs(still.currentTime - to) < 1e-4) done();
+    else { still.addEventListener('seeked', done, {once: true}); still.currentTime = to; }
+  }
+  function contactFrames() {
+    if (!sheet || still.error) return;
+    for (const s of D.swings) if (tiles.get(s.id).shows !== looks(s)) todo.add(s.id);
+    if (still.readyState >= 2) next();
+  }
+  if (sheet) {
+    for (const s of D.swings) {
+      const box = document.createElement('a'), c = document.createElement('canvas'),
+            text = document.createElement('span');
+      box.href = '#swing-' + s.id; box.append(text, c); sheet.append(box);
+      tiles.set(s.id, {box, text, canvas: c, shows: null}); }
+    Object.assign(still, {muted: true, playsInline: true, preload: 'auto', src: video.getAttribute('src')});
+    still.className = 'copying'; still.setAttribute('aria-hidden', 'true'); still.tabIndex = -1;
+    still.addEventListener('loadeddata', contactFrames, {once: true});
+    sheet.after(still);                             // Safari only decodes a video that is in the page
+  }
+
   function status() {
     const hits = D.swings.filter(byHand).length, boxes = Object.keys(E.rackets).length;
     const pts = Object.values(E.points).reduce((n, f) => n + Object.keys(f).length, 0);
@@ -436,12 +514,14 @@ SCRIPT = r"""
                                                 : guesses + ' hits are still the tool\'s guess.';
     const waiting = JSON.stringify(E) !== reported;
     $('.next').hidden = !waiting; $('.settled').hidden = waiting || !(hits || pts || boxes);
-    document.querySelectorAll('.stale').forEach(e => { e.hidden = !waiting; });
+    document.querySelectorAll('.stale').forEach(e => {
+      e.hidden = !waiting || (live && e.classList.contains('sheet-stale')); });
+    document.querySelectorAll('.guess-note').forEach(e => { e.hidden = !guesses; });
   }
   function keep() {
     try { localStorage.setItem(key, JSON.stringify(E)); } catch (e) { /* private window */ }
     $('.after').hidden = true;            // the file already saved is now out of date
-    line(); draw(frame); table();
+    line(); draw(frame); table(); contactFrames();
   }
   const remember = () => { past.push(JSON.stringify(E)); if (past.length > 100) past.shift(); };
   const restore = was => { const old = JSON.parse(was);
@@ -638,12 +718,22 @@ SCRIPT = r"""
   if (video.readyState >= 1) begin(); else video.addEventListener('loadedmetadata', begin, {once: true});
   video.addEventListener('error', () => { $('.where').textContent =
     'The video could not be opened. Keep player.mp4 in the same folder as this report.'; });
-})();
+});
 """
 
 
 STALE = ('<div class="stale warn" hidden>Made before the corrections you just marked in the player. '
          '<a href="#player">Update the report</a>.</div>')
+
+
+def contact_frames(sheet: str, guessed: bool) -> str:
+    """The contact frames section: the run's own picture, until the page draws live ones."""
+    note = ('<p class="meta guess-note">Frames marked <strong>guess</strong> are where the wrist '
+            "was fastest, usually a few frames before the ball is hit. At the real hit the racket "
+            "has caught up with the hand.</p>") if guessed else ""
+    return (STALE.replace('class="stale', 'class="stale sheet-stale') + note
+            + f'<img class="sheet-made" src="{html.escape(sheet)}" alt="Contact frame of every swing">'
+            '<div id="contact-frames" hidden></div>')
 
 
 def section(data: dict, *, run: dict, rubric: str) -> str:
@@ -696,8 +786,8 @@ def section(data: dict, *, run: dict, rubric: str) -> str:
         "<th>Your hit</th><th>Moved</th><th>Elbow</th><th>Front knee</th><th>Trunk</th></tr></thead>"
         '<tbody></tbody></table><p class="meta">Angles are read at the hit, and change here as soon '
         "as you correct it. * means the tool could not see those joints well.</p></div>"
-        '<div class="next" hidden><strong>Your corrections are in this player, but not in the rest '
-        "of the report yet.</strong>To update the medians, charts and contact frames, download "
+        '<div class="next" hidden><strong>Your corrections are in this player and the contact '
+        "frames, but not in the rest of the report yet.</strong>To update the medians, charts and verdicts, download "
         "them and run the command that appears."
         '<div class="row"><button type="button" class="save main">Download corrections</button></div>'
         '<div class="after" hidden><p class="meta">Saved. Run this from the same folder as before '

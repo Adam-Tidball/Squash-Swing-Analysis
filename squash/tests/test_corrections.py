@@ -134,4 +134,6 @@ def test_a_run_measures_from_the_corrections_and_hands_them_on(tmp_path, monkeyp
         assert data["swings"][0]["guess"] == doc["swings"][0]["events"]["contact"]
         assert data["swings"][0]["angles"][0][0] == round(
             doc["swings"][0]["metrics"][key]["value"], 1)
-    assert (folder / "report.html").read_text().count('class="stale warn" hidden') == 3
+    page = (folder / "report.html").read_text()
+    assert page.count('class="stale warn" hidden') == 2                 # medians, every swing
+    assert 'id="contact-frames"' in page and 'class="sheet-made" src="contact_sheet.png"' in page

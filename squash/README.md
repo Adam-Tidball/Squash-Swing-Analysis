@@ -163,8 +163,8 @@ swing analyze fh2.MOV --stroke forehand --view side --hand right ...   # now giv
 
 To mark only the hits, use the report's player instead of the labelling page. Its
 **Correct the labels** box also lets you drag skeleton points and racket boxes.
-The page shows each hit's old and new frame and angles at once; the rest of the
-report is marked as out of date until you measure again. It downloads one `corrections-….json` and shows the command that measures again
+The page shows each hit's old and new frame and angles at once, and redraws the
+contact frames; the rest of the report is marked as out of date until you measure again. It downloads one `corrections-….json` and shows the command that measures again
 with it (`--contacts`). A moved point holds for its own frame: positions and
 angles use it, and speeds and timing stay with the tool's own tracking. The run
 folder keeps a copy as `corrections.json`.
