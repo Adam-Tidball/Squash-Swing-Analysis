@@ -57,6 +57,13 @@ median 26 ms early, but from 489 ms early to 327 ms late, so no fixed
 correction would help either. At 60 fps the hit has to be marked by eye, and the
 report calls the tool's frame a guess.
 
+The first clip marked by the player (5 forehand drives, one online clip, 60 fps)
+is steadier. The marks fall 76, 70, 71, 62 and 76 ms after the wrist's estimate,
+and predicting each from the other four misses by 0 to 11 ms. So a correction
+learned from one player's own marks may work where one for everybody doesn't.
+That is one clip of one player, the marks are good to a frame (17 ms) at best,
+and at least one looks a frame or two late, so nothing is built on it yet.
+
 ## Racket: is it up in the backswing?
 
 A general object detector (D-FINE medium, Apache-2.0) looks for a racket near

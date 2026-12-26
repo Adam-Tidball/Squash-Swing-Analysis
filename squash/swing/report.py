@@ -257,12 +257,9 @@ def build(*, run: dict, doc: dict, curves: dict[int, dict], files: dict) -> str:
                  "different swings are highlighted.</p>")
 
     if files.get("contact_sheet"):
-        parts.append("<h2>Contact frames</h2>" + stale)
-        if any(s["events"].get("contact_source", "wrist_peak") == "wrist_peak" for s in accepted):
-            parts.append('<p class="meta">Frames marked <strong>guess</strong> are where the wrist '
-                         "was fastest, usually a few frames before the ball is hit. At the real "
-                         "hit the racket has caught up with the hand.</p>")
-        parts.append(f'<img src="{_e(files["contact_sheet"])}" alt="Contact frame of every swing">')
+        parts.append("<h2>Contact frames</h2>")
+        parts.append(player.contact_frames(files["contact_sheet"], guessed=any(
+            s["events"].get("contact_source", "wrist_peak") == "wrist_peak" for s in accepted)))
 
     if doc.get("assessment"):
         parts.append("<h2>Verdicts by check</h2>")
