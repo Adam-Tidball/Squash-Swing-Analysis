@@ -287,7 +287,7 @@ def test_analyze_writes_every_m3_output(clip, tmp_path, fake):
         assert (run / name).is_file(), name
     ET.parse(run / "overlay_curves.svg")                      # well-formed SVG
     doc = json.loads((run / "swings.json").read_text())
-    assert doc["contract"] == "swings-v3"
+    assert doc["contract"] == "swings-v4"
     m = doc["swings"][0]["metrics"]
     assert m["elbow_angle_at_contact"]["value"] is not None
     assert doc["session"]["swings_measured"] == 2

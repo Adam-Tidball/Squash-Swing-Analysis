@@ -73,6 +73,13 @@ swing analyze clip.MOV --stroke forehand --view side --hand right --open
   within 0.3 s (FR-8): `{"contacts": [12.345, {"time": 15.2}, {"frame": 4100}]}`,
   with a top-level `"fps"` for frames. A `labels.json` with marked hits works too, and each of its hits
   finds its own swing however far off the detected contact was.
+- The ball is followed into each hit, which times the hit better than the
+  wrist when it works, and the racket is looked for in the backswing. Both
+  say "can't tell" when they lose it: the hit then falls back to the wrist's
+  estimate. `--no-ball` and `--no-racket` turn them off. The racket model
+  (D-FINE medium, Apache-2.0, 79 MB) is downloaded on first use and checked
+  against a known hash. How well both work is in
+  [findings/2026-12-23-ball-and-racket.md](findings/2026-12-23-ball-and-racket.md).
 - `--coarse-only` stops after the candidates, before any full-rate window.
 - `--no-render` skips the videos and contact sheet; `report.html` is still
   written. A rendering failure is reported and never loses the run.
@@ -94,7 +101,7 @@ Each run writes `squash/data/output/<stamp>_<clip>/`:
 | `report.html` | the readable summary: technique priorities with side-by-side clips and evidence, session medians, baseline changes (M5, marked as not yet), most different swings, wrist curves, contact frames, verdicts by check and by swing with evidence, every swing, data-quality warnings |
 | `evidence/NN_<frame>.jpg` | each swing's backswing-top, contact and finish frames, cropped to the player: the evidence behind its verdicts |
 | `<clip>_annotated.mp4` | the coarse pass at real speed with the player's skeleton, the hitting-wrist trail, swing markers and a metrics panel |
-| `swings/NN.mp4` | each swing's full-rate window, slowed to 30 fps (8x for a 240 fps clip), contact marked |
+| `swings/NN.mp4` | each swing's full-rate window, slowed to 30 fps (8x for a 240 fps clip), contact marked, with the ball's path (cyan) and a box round the racket (magenta) where they were seen |
 | `swings/NN_label.mp4` | the same frames with nothing drawn on them, for the labelling page |
 | `contact_sheet.png` | every swing's contact frame, cropped to the player |
 | `overlay_curves.svg` | wrist speed and wrist path around contact, every swing overlaid |

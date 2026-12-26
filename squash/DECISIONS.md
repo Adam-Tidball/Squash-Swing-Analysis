@@ -6,6 +6,10 @@ first. Anything that changes cost or scope is an open question in
 
 | Date | Decision | Reason |
 |---|---|---|
+| 2026-12-23 | The hit is where the ball's path ends when the ball could be followed; otherwise the wrist's estimate stays | On 10 online hits marked before the final method ran on them, it timed two of them, 10 and 11 ms early, where the wrist was 64 ms early and 179 ms late. It said "can't tell" on the other 8 and got none wrong. |
+| 2026-12-23 | Ball-timed values are kept apart from marked and wrist-timed ones in calibration | The ball's answer runs a little early too, by a different amount, so mixing them would blur the checks taken at the hit. |
+| 2026-12-23 | A low racket in the backswing is a pointer in the report, not a rubric verdict | It was set on 46 online backswings (7 of 9 low ones caught, 2 of 37 high ones wrongly flagged) and has not been tested on others. Verdicts need calibration (AC-10). |
+| 2026-12-23 | D-FINE medium finds the racket, through onnxruntime | Apache-2.0 and no PyTorch. It did as well as the larger RT-DETRv2 with the same rule, about three times faster. |
 | 2026-12-23 | `swing analyze` tracks locally with MediaPipe by default; the paid gateway needs `--backend vlmrun` | Free, needs no key, and the tests on online footage used it. A first run on court day should not end at a missing API key. |
 | 2026-12-23 | The frame rate comes from the mean interval when the file's clock is coarse | 240 fps on QuickTime's 1/600 s clock alternates 2 and 3 ticks, so the median interval read 200 fps and flagged half the frames as irregular. |
 | 2026-12-22 | The hit is marked by eye on the labelling page, and checks learned from marked hits never judge swings with guessed ones | The guess runs 12-45 ms early on online slow-motion clips, which moves elbow angle by 12-81 degrees. Mixing the two would give wrong verdicts. |

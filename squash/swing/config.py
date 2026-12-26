@@ -202,6 +202,61 @@ HIT_MATCH_S = 0.004
 # Overlapping windows are merged into one request while the union stays
 # within CHUNK_FRAMES, so no frame is billed twice.
 
+# ── Ball (swing.ball) ────────────────────────────────────────────────────────
+# Set on 8 online slow-motion hits, then checked on others
+# (findings/2026-12-23-ball-and-racket.md). Unless they say otherwise, sizes,
+# distances and speeds are in player heights (the height of the player's box).
+BALL_MIN_FPS = 90.0            # below this the ball is seen too few times on its way in
+BALL_BEFORE_S = 0.5            # searched before the wrist's fastest moment
+BALL_AFTER_S = 0.25           # and after it
+BALL_PLAYER_HEIGHT = 420       # pixels the player is scaled down to
+BALL_GAP_S = 14 / 240          # compared with frames this far either side
+BALL_MIN_CHANGE = 7            # colour difference (0-255) that counts as a change
+BALL_MAX_SIZE = 0.075          # a squash ball is 0.02; motion blur stretches it
+BALL_SPOTS = 30                # strongest spots kept per frame
+BALL_SPEED = (0.72, 9.6)       # heights/s, across the picture: about 1 to 16 m/s
+BALL_SEED_S = (8 / 240, 14 / 240)   # a path starts from two spots this far apart
+BALL_CURVE_S = 12 / 240        # and is extended along its last part, this long
+BALL_PATH_TOL = 0.008          # how far a spot may be from where the path points
+BALL_SMOOTH = 0.012            # and the whole path from one gentle curve (rms)
+BALL_MIN_SEEN_S = 20 / 240     # shorter paths are usually something else
+# In torso lengths, like the other body measures. A racket is about 1.4 long.
+BALL_REACH = 1.6               # the path must end this near the hitting hand
+BALL_CLOSING = 1.0             # and get nearer to it this fast (torso lengths/s)
+BALL_COMES_IN = 0.4            # by at least this much in all
+BALL_HAND_SCORE = 0.3          # a hand scored lower than this is a guess
+BALL_FROM_PEAK_S = (-0.2, 0.2)      # when the hit may be, from the wrist's peak
+# Two other things moving within this share of the same way: the camera is turning.
+BALL_SCENE_MATCH = 0.25
+# Another path at least this share as long, ending more than BALL_AGREE_S away,
+# makes the answer "can't tell" unless one ends BALL_NEARER closer to the hand.
+BALL_RIVAL_SHARE = 0.6
+BALL_AGREE_S = 0.02
+BALL_NEARER = 0.3
+BALL_SHOWN_AFTER_S = 0.1       # its path stays on the swing clip this long after the hit
+
+# ── Racket in the backswing (swing.racket) ───────────────────────────────────
+# D-FINE medium (Apache-2.0), a general object detector whose classes include
+# "tennis racket". Downloaded on first use like the pose model.
+RACKET_MODEL = DATA_DIR / "models" / "dfine_m_coco.onnx"
+RACKET_MODEL_URL = ("https://huggingface.co/onnx-community/dfine_m_coco-ONNX/resolve/"
+                    "489756db2825cb068a588fe930af239a656d1fe1/onnx/model.onnx")
+RACKET_MODEL_SHA256 = "70aaa837978a06ba44ad17398c7079ae5a1a7b1a9032b5d7053981e1ada02d6b"
+RACKET_CLASS = 38              # "tennis racket" among COCO's 80 classes
+# Set on 46 backswings from online squash clips, labelled by eye
+# (findings/2026-12-23-ball-and-racket.md). Distances are in torso lengths.
+RACKET_MIN_SCORE = 0.4
+RACKET_FROM_WRIST = 0.8        # the box must come this near the hitting wrist
+# Looked for at the highest wrist and this long before it: one blurred frame
+# should not decide.
+RACKET_LOOKS_S = (0.0, 0.08, 0.16)
+# "Low" also needs the wrist this far below the shoulder at its highest.
+RACKET_WRIST_LOW = 0.15
+# For the swing clips, the racket is also looked for this often, from this long
+# before the top of the backswing until the hit.
+RACKET_DRAW_EVERY_S = 0.05
+RACKET_DRAW_BEFORE_S = 0.3
+
 # ── Metrics (FR-9) ───────────────────────────────────────────────────────────
 # A metric is reported only when every keypoint it uses scores at least this
 # (with scores), or is seen (without). Below it, the value is shown as low
