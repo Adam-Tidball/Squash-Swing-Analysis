@@ -15,6 +15,7 @@ from pathlib import Path
 
 import numpy as np
 
+from . import player
 from .metrics import offsets
 
 LABELS = {
@@ -42,9 +43,9 @@ UNITS = {
 
 CSS = """
 :root { --bg:#ffffff; --fg:#1b1f24; --muted:#5b6470; --line:#d9dde3; --card:#f5f7fa;
-        --warn:#9a5b00; --warn-bg:#fff4e0; --accent:#c2410c; --swing:#8a94a3; }
+        --warn:#9a5b00; --warn-bg:#fff4e0; --accent:#c2410c; --on-accent:#fff; --swing:#8a94a3; }
 @media (prefers-color-scheme: dark) { :root { --bg:#14171b; --fg:#e7eaee; --muted:#9aa3ae;
-        --line:#2c323a; --card:#1c2026; --warn:#f0b35a; --warn-bg:#2b2316; --accent:#fb923c;
+        --line:#2c323a; --card:#1c2026; --warn:#f0b35a; --warn-bg:#2b2316; --accent:#fb923c; --on-accent:#14171b;
         --swing:#6b7480; } }
 body { margin:0; background:var(--bg); color:var(--fg);
        font:15px/1.5 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
@@ -185,6 +186,10 @@ def build(*, run: dict, doc: dict, curves: dict[int, dict], files: dict) -> str:
                  f'{doc["counts"]["uncertain"]} uncertain, {doc["counts"]["rejected"]} rejected'
                  "</div>")
 
+    if files.get("player"):
+        parts.append(player.section(files["player"], run=run,
+                                    rubric=(doc.get("assessment") or {}).get("rubric") or ""))
+
     parts.append("<h2>Technique priorities</h2>")
     parts.extend(_priorities(doc, by_id, files))
 
@@ -237,7 +242,7 @@ def build(*, run: dict, doc: dict, curves: dict[int, dict], files: dict) -> str:
             cards.append(f'<div class="card"><strong>Swing #{d["id"]}</strong> · contact '
                          f'{_num(s["events"]["contact"], 3)} s<br>'
                          f'<span class="meta">Most unlike the session in: {_e(what)}</span>'
-                         f"{video}<div class='meta'>{_e(_brief(ms))}</div></div>")
+                         f"{video}<div class='meta'>{_e(brief(ms))}</div></div>")
         parts.append(f'<div class="cards">{"".join(cards)}</div>')
     elif len(accepted) < 4:
         parts.append('<div class="note">Needs at least four measured swings.</div>')
@@ -252,6 +257,10 @@ def build(*, run: dict, doc: dict, curves: dict[int, dict], files: dict) -> str:
 
     if files.get("contact_sheet"):
         parts.append("<h2>Contact frames</h2>")
+        if any(s["events"].get("contact_source", "wrist_peak") == "wrist_peak" for s in accepted):
+            parts.append('<p class="meta">Frames marked <strong>guess</strong> are where the wrist '
+                         "was fastest, usually a few frames before the ball is hit. At the real "
+                         "hit the racket has caught up with the hand.</p>")
         parts.append(f'<img src="{_e(files["contact_sheet"])}" alt="Contact frame of every swing">')
 
     if doc.get("assessment"):
@@ -270,11 +279,13 @@ def build(*, run: dict, doc: dict, curves: dict[int, dict], files: dict) -> str:
         if lows:
             flags.append("low confidence: " + ", ".join(lows))
         clip = files.get("clips", {}).get(s["id"])
-        link = f'<a href="{_e(clip)}">clip</a>' if clip else ""
+        links = ([f'<a href="#swing-{s["id"]}">step through</a>']
+                 if files.get("player") and ev and s["candidate"]["status"] != "rejected" else [])
+        link = " · ".join(links + ([f'<a href="{_e(clip)}">clip</a>'] if clip else []))
         rows.append(f"<tr><td>#{s['id']}</td><td>{_e(s['candidate']['status'])}</td>"
                     f"<td class='num'>{_num(ev['contact'], 3) if ev else '—'}</td>"
                     f"<td>{_e(_timed_by(s))}</td>"
-                    f"<td>{_e(_brief(ms))}</td><td>{link}</td>"
+                    f"<td>{_e(brief(ms))}</td><td>{link}</td>"
                     f"<td class='low'>{_e('; '.join(flags))}</td></tr>")
     parts.append('<div class="scroll"><table><tr><th>Swing</th><th>Status</th><th>Contact (s)</th>'
                  '<th>Timed by</th>'
@@ -302,7 +313,7 @@ def build(*, run: dict, doc: dict, curves: dict[int, dict], files: dict) -> str:
 
     return ("<!doctype html><html lang='en'><head><meta charset='utf-8'>"
             "<meta name='viewport' content='width=device-width, initial-scale=1'>"
-            f"<title>Swing report</title><style>{CSS}</style></head><body><main>"
+            f"<title>Swing report</title><style>{CSS}{player.CSS}</style></head><body><main>"
             + "".join(parts) + "</main></body></html>")
 
 
@@ -327,7 +338,8 @@ def _racket(accepted: list[dict], files: dict) -> list[str]:
 
     def link(sid: int) -> str:
         clip = files.get("clips", {}).get(sid)
-        return f'<a href="{_e(clip)}">#{sid}</a>' if clip else f"#{sid}"
+        where = f"#swing-{sid}" if files.get("player") else clip
+        return f'<a href="{_e(where)}">#{sid}</a>' if where else f"#{sid}"
 
     many = "1 swing" if len(seen) == 1 else f"{len(seen)} swings"
     unsure = len(seen) - len(of["up"]) - len(of["low"])
@@ -480,7 +492,7 @@ def _verdict_details(doc: dict) -> str:
     return "".join(out) or '<div class="note">No swing was assessed.</div>'
 
 
-def _brief(ms: dict) -> str:
+def brief(ms: dict) -> str:
     def v(name, fmt):
         m = ms.get(name) or {}
         x = m.get("value")

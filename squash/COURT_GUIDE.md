@@ -93,7 +93,7 @@ Running the same clip again reuses the tracking and is quick.
 
 | | |
 |---|---|
-| **Use it for** | Watching each swing slowed down with your skeleton drawn on. Front knee angle and trunk lean. How repeatable your swings are, and which ones differ. |
+| **Use it for** | Stepping through the whole video, slowed down or frame by frame, with your skeleton drawn on. Front knee angle and trunk lean. How repeatable your swings are, and which ones differ. |
 | **Treat with care** | The racket note: it looks for a low racket in the backswing, and is sometimes wrong. The blue ball path and pink racket box on each swing clip show what it saw. Whether it found every swing. On 9 online clips it found 31 of 35, and 31 of its 33 detections were real. Stride length can be off too. |
 | **Don't rely on yet** | Elbow angle and contact point, until you mark the hits (below). Hits timed by the ball are closer than the rest, but often it can't follow the ball and says so. |
 | **Can't do yet** | Say whether your technique is good or needs work. Every check says "Can't assess" until it has learned from about 40 labelled drives. It doesn't compare sessions either. |
@@ -105,6 +105,12 @@ iPhone 240 fps files, but not on a real one. Your first clip is that test.
 step 1 again. The racket finder needs one more package.
 
 ## 6. Mark the hits and label (after the session)
+
+**Only the hits:** use the player at the top of the report. Step to the frame
+where the ball meets the strings and press **This is the hit**. Then press
+**Download the marked hits** and run the command it shows.
+
+**The hits and your verdicts on technique:** use the labelling page.
 
 ```bash
 swing label squash/data/output/<run folder> --open

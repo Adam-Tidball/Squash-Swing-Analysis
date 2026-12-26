@@ -24,8 +24,8 @@ import webbrowser
 from dataclasses import asdict
 from pathlib import Path
 
-from . import (backends, calibrate, checks, follow, labelling, pipeline, racket, render, report,
-               sound, vision)
+from . import (backends, calibrate, checks, follow, labelling, pipeline, player, racket, render,
+               report, sound, vision)
 from .assess import Assessor
 from . import config as cfg
 from .events import load_overrides
@@ -286,6 +286,13 @@ def cmd_analyze(args) -> int:
         except Exception as exc:        # noqa: BLE001 (rendering must not lose the run)
             print(f"rendering failed, report has no videos: {type(exc).__name__}: {exc}",
                   file=sys.stderr)
+        try:
+            files["player"] = _player(run_dir, source, coarse, doc, tracks, start=args.start,
+                                      trim=args.trim, hand=args.hand, balls=balls,
+                                      rackets=rackets)
+        except Exception as exc:        # noqa: BLE001
+            print(f"player not made, use the swing clips instead: {type(exc).__name__}: {exc}",
+                  file=sys.stderr)
     run_record = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
     report_path = report.write(run_dir, run=run_record, doc=doc,
                                curves={i + 1: c for i, c in curves.items()}, files=files)
@@ -331,6 +338,17 @@ def _follow(args, windows, events: dict, tracks: dict, cache_dir) -> tuple[dict,
     return balls, rackets
 
 
+def _player(run_dir: Path, source, coarse, doc: dict, tracks: dict, *, start: float,
+            trim: float | None, hand: str, balls: dict, rackets: dict) -> dict:
+    """The report's player: its video is written here, its labels are returned."""
+    print("making the player's video …", flush=True)
+    video = run_dir / "player.mp4"
+    times = player.make_video(source, video, start=start, duration=trim)
+    return player.build(times, video=video.name, width=coarse.width, height=coarse.height,
+                        coarse=coarse, tracks=tracks, doc=doc, balls=balls, rackets=rackets,
+                        hand=hand, brief=report.brief)
+
+
 def _render(run_dir: Path, source, renditions, coarse, doc: dict, windows, tracks: dict, *,
             hand: str, fps: float, balls: dict, rackets: dict) -> dict:
     """Annotated video, per-swing clips and contact sheet; returns their relative paths."""
@@ -351,7 +369,8 @@ def _render(run_dir: Path, source, renditions, coarse, doc: dict, windows, track
                              ball=balls.get(i), racket=rackets.get(i)):
             files["clips"][s["id"]] = f"swings/{clip.name}"
         sheet_items.append({"id": s["id"], "rendition": window_of[i].rendition,
-                            "track": tracks[i], "contact": s["events"]["contact"]})
+                            "track": tracks[i], "contact": s["events"]["contact"],
+                            "guess": render.is_guess(s["events"])})
     print(f"rendered {len(files['clips'])} swing clip(s)")
     sheet = run_dir / "contact_sheet.png"
     if render.contact_sheet(sheet_items, sheet, hand=hand):

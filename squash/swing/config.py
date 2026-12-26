@@ -292,6 +292,13 @@ MOST_DIFFERENT_MIN_SCORE = 1.0
 CLIP_PLAYBACK_FPS = 30
 # Wrist trail on video, in real seconds.
 TRAIL_S = 0.25
+# The report's player (swing.player). A keyframe this often keeps stepping quick in a
+# browser: showing any frame decodes at most this many.
+PLAYER_KEYFRAME_EVERY = 8
+PLAYER_CRF = 23                # x264's own default; drawn on, not measured from
+# Between two posed frames up to this far apart the skeleton is drawn part-way, and
+# shown as filled in. The coarse pass poses every 1/30 s.
+PLAYER_FILL_S = 0.1
 # Contact sheet thumbnail height, px.
 THUMB_HEIGHT = 320
 
